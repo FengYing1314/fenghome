@@ -1,3 +1,4 @@
+import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automations.js'
 import { applyDevices, labeledDevices } from './devices.js'
 import { palettes } from './tokens.js'
 import { openPicker, confirmDevice } from './picker.js'
@@ -28,6 +29,7 @@ const pages = {
   environment: ['环境', 'chart-line'],
   batteries: ['电池', 'battery-medium'],
   ops: ['运维', 'server-network'],
+  automations: ['自动化', 'robot-outline'],
 }
 const action = (type, id, html, cls = '', attrs = '') =>
   `<button type="button" class="${cls}" data-do="${type}" data-key="${esc(id)}" ${attrs}>${html}</button>`
@@ -139,6 +141,16 @@ class FengPanel extends HTMLElement {
       return
     }
     const { do: op, key } = btn.dataset
+    if (op === 'rule-filter' || op === 'rule-reset') {
+      this.ruleFilter = key || 'all'
+      if (op === 'rule-reset') {
+        const input = this.root.querySelector('.rule-search input')
+        input.value = this.ruleQuery = ''
+        input.focus()
+      }
+      return this.filterRules()
+    }
+    if (op === 'rule-top') return this.root.querySelector('.wrap').scrollTo({ top: 0 })
     if (op === 'choice') {
       return openPicker(btn, this.hass.states[key], (value) => this.operate(btn, value))
     }
@@ -204,7 +216,7 @@ class FengPanel extends HTMLElement {
             : guard === 'storage'
               ? '摄像机将停止本地存储。'
               : guard === 'automation'
-                ? '这条自动化将暂停运行。'
+                ? '停用后不会再自动触发，正在执行的动作也可能中止。'
                 : '请确认设备设置。'
       const original = read().state
       const accepted = await confirmDevice(btn, prompt, detail, guardOff ? '确认关闭' : '确认更改')
@@ -343,6 +355,22 @@ class FengPanel extends HTMLElement {
       (this.theme === 'auto' && (this.hass.themes?.darkMode || hour >= 20 || hour < 6))
     this.toggleAttribute('dark', !!night)
     if (this.dataset.color !== this.palette) this.dataset.color = this.palette
+    if (this.config.path === 'automations' && this.hass.states !== this.lastStates) {
+      const signature = JSON.stringify(
+        ruleIndex(this.hass.states, this.config, this.hass.user?.is_admin),
+      )
+      if (signature !== this.ruleSignature) {
+        const input = this.root.querySelector('.rule-search input')
+        const cursor = this.root.activeElement === input ? input.selectionStart : null
+        this.render()
+        if (cursor != null) {
+          const search = this.root.querySelector('.rule-search input')
+          search.focus()
+          search.setSelectionRange(cursor, cursor)
+        }
+        return
+      }
+    }
     const prev = this.lastStates
     for (const effect of this.effects) {
       if (force || !prev || effect.ids.some((id) => prev[id] !== this.hass.states[id]))
@@ -435,20 +463,32 @@ class FengPanel extends HTMLElement {
       }
       el.setAttribute('aria-label', '外观 · ' + label + ' · ' + palettes[this.palette][0])
     })
-    const nav = Object.keys(pages)
-      .map((k) =>
-        go(k, icon(pages[k][1]) + pages[k][0], '', path === k ? 'aria-current="page"' : ''),
-      )
-      .join('')
-    this.root.innerHTML = `<style>${style}</style><main><div class="wrap">
+    const rules = path === 'automations'
+    const nav = rules
+      ? this.ruleNavigation()
+      : Object.keys(pages)
+          .filter((k) => k !== 'automations')
+          .map((k) =>
+            go(k, icon(pages[k][1]) + pages[k][0], '', path === k ? 'aria-current="page"' : ''),
+          )
+          .join('')
+    this.root.innerHTML = `<style>${style}</style><main class="${rules ? 'rule-page' : ''}"><div class="wrap">
       <header><div class="brand">${go('overview', icon('home-heart'), 'logo', 'aria-label="返回首页"')}
         <h1>${path === 'overview' ? '我的家' : pages[path][0]}</h1></div>
         <div class="tools">${path === 'ops' ? this.freshness() : ''}${action('theme', '', '', 'theme', theme + ' aria-haspopup="dialog"')}
-        ${go('/config/dashboard', icon('cog-outline'), 'settings', 'aria-label="设置"')}</div></header>
+        ${rules ? this.ruleActions() : go('/config/dashboard', icon('cog-outline'), 'settings', 'aria-label="设置"')}</div></header>
       ${body}</div>${this.appearance()}${fridgeDialog}<nav aria-label="常用页面">${nav}</nav><div class="notice" role="status"></div></main>`
     this.root.querySelectorAll('[data-bind]').forEach((el) => {
       this.effects[+el.dataset.bind].el = el
     })
+    if (rules) {
+      const input = this.root.querySelector('.rule-search input')
+      input.value = this.ruleQuery || ''
+      input.addEventListener('input', () => {
+        this.ruleQuery = input.value
+        this.filterRules()
+      })
+    }
     if (this.plot) this.plot.el = this.root.querySelector('.plot')
     this.sync(true)
     this.attachCards()
@@ -897,6 +937,109 @@ class FengPanel extends HTMLElement {
         .join('') +
       '</div>'
     )
+  }
+  ruleActions() {
+    if (!this.hass.user?.is_admin) return ''
+    return (
+      go('/config/automation/dashboard', icon('format-list-bulleted') + '管理规则', 'rule-manage') +
+      go(
+        '/config/automation/edit/new',
+        icon('plus') + '新建',
+        'rule-add',
+        'aria-label="新建自动化"',
+      )
+    )
+  }
+  ruleNavigation() {
+    return (
+      go('overview', icon('home-outline') + '我的家') +
+      action('rule-top', '', icon('robot-outline') + '自动化', '', 'aria-current="page"') +
+      this.ruleActions()
+    )
+  }
+  automations() {
+    const groups = ruleIndex(this.hass.states, this.config, this.hass.user?.is_admin)
+    this.ruleSignature = JSON.stringify(groups)
+    const ids = groups.flatMap((g) => g.items.map((c) => c.entity))
+    const filter = Object.entries(ruleFilters)
+      .map(([id, label]) => action('rule-filter', id, label + '<b></b>', 'rule-filter'))
+      .join('')
+    const toolbar = `<div class="rule-tools">
+      <div class="rule-filters" role="group" aria-label="按启用状态筛选">${filter}</div>
+      <label class="rule-search">${icon('magnify')}<input type="search" aria-label="搜索自动化" placeholder="搜索规则或分组" autocomplete="off"></label>
+    </div>`
+    const row = ({ entity, name, edit, icon: glyph }) => {
+      const attrs = () => this.hass.states[entity]?.attributes
+      const state = this.text(
+        entity,
+        () => (this.busy.has(entity) ? '等待确认' : ruleStatus(this.hass.states[entity])),
+        'rule-state',
+      )
+      const time = this.text(entity, () =>
+        lastRun(attrs()?.last_triggered, this.hass.config?.time_zone),
+      )
+      const nameButton = info(
+        entity,
+        `<i>${icon(glyph)}</i><span><b>${esc(name)}</b><small>${state}</small></span>`,
+        'rule-name',
+      )
+      const history = `<span class="rule-time"><small>上次触发</small>${time}</span>`
+      const native = (path, label, ico) =>
+        go(
+          '/config/automation/' + path + '/' + edit,
+          icon(ico) + '<span>' + label + '</span>',
+          'rule-action',
+          `aria-label="${label}${esc(name)}" title="${label}"`,
+        )
+      return `<div class="rule-item" data-id="${esc(entity)}">
+        ${nameButton}${history}
+        ${edit ? native('trace', '追踪', 'chart-timeline-variant') + native('edit', '编辑', 'pencil-outline') : ''}
+        ${this.power(entity, name, 'automation')}</div>`
+    }
+    const list = groups
+      .map(
+        (g, i) => `<section class="rule-group" data-tone="${i % 3}">
+      <h2>${esc(g.title)}<small></small></h2>
+      <div class="panel">${g.items.map(row).join('')}</div></section>`,
+      )
+      .join('')
+    const empty = `<div class="panel rule-empty" hidden>${icon(ids.length ? 'magnify' : 'robot-outline')}<b>${ids.length ? '没有匹配的自动化' : '暂无自动化'}</b>
+      ${ids.length ? action('rule-reset', '', '清除筛选', 'link') : ''}</div>`
+    return (
+      toolbar +
+      `<div class="rule-list" ${this.bind(ids, () => this.filterRules())}>${list}${empty}</div>`
+    )
+  }
+  filterRules() {
+    const root = this.root
+    const filter = this.ruleFilter || 'all'
+    const query = (this.ruleQuery || '').trim().toLowerCase()
+    const counts = { all: 0, on: 0, off: 0, unavailable: 0 }
+    for (const group of root.querySelectorAll('.rule-group')) {
+      let visible = 0
+      const title = group.querySelector('h2').firstChild.textContent
+      for (const item of group.querySelectorAll('.rule-item')) {
+        const s = this.hass.states[item.dataset.id]
+        const state = ruleState(s?.state)
+        item.dataset.state = state
+        const name = s?.attributes.friendly_name || item.dataset.id
+        const hit = (title + ' ' + name + ' ' + item.dataset.id).toLowerCase().includes(query)
+        if (hit) {
+          counts.all++
+          counts[state]++
+        }
+        item.hidden = !hit || (filter !== 'all' && state !== filter)
+        if (!item.hidden) visible++
+      }
+      group.hidden = !visible
+      group.querySelector('h2 small').textContent = visible
+    }
+    for (const btn of root.querySelectorAll('.rule-filter')) {
+      const key = btn.dataset.key
+      btn.setAttribute('aria-pressed', String(key === filter))
+      btn.querySelector('b').textContent = counts[key]
+    }
+    root.querySelector('.rule-empty').hidden = counts[filter] > 0
   }
   lights() {
     const ids = this.config.lampIds

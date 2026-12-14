@@ -24,6 +24,7 @@ const pages = {
   environment: '环境',
   batteries: '电池',
   ops: '运维',
+  automations: '自动化',
 }
 for (const [path, name] of Object.entries(pages)) {
   const link = document.createElement('a')
@@ -42,6 +43,7 @@ const show = () => {
     if (a.textContent === pages[view.path]) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   }
+  panel.hass = { ...panel.hass, user: { is_admin: view.path === 'automations' } }
   panel.setConfig({ ...view, preview: true })
   window.scrollTo(0, 0)
 }

@@ -516,6 +516,80 @@ button[aria-busy=true]{cursor:progress}
   .reading{padding:var(--space-3)}
   .ac-top .ctrl-main>i,.ac-fan>ha-icon{display:none}
 }
+/* 自动化是独立侧栏面板，保留家庭面板原有的七项导航。 */
+.rule-page .wrap{max-width:1120px}
+.rule-page [hidden]{display:none}
+.rule-page .tools :is(.rule-add,.rule-manage),.rule-action,.rule-filter,.rule-search,.rule-name,.rule-name i{
+  display:flex;align-items:center;gap:var(--space-2);min-height:var(--hit);justify-content:center;border-radius:var(--radius-sm)}
+.rule-page .tools :is(.rule-add,.rule-manage){padding:0 var(--space-4);font-size:var(--label);font-weight:600;background:var(--panel)}
+.rule-page .tools .rule-add{color:white;background:var(--solid)}
+.rule-page .tools ha-icon{--mdc-icon-size:19px}
+.rule-tools{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);margin-bottom:var(--space-6)}
+.rule-filters,.rule-search{background:var(--panel);border-radius:var(--radius-md);border:1px solid var(--rule)}
+.rule-filters{display:flex;padding:var(--space-1);gap:var(--space-1)}
+.rule-filter{font-size:var(--label);padding:0 var(--space-4);color:var(--sub)}
+.rule-filter b{font-size:var(--caption)}
+.rule-filter[aria-pressed=true]{font-weight:700;background:color-mix(in srgb,var(--accent) 13%,var(--panel));color:var(--accent)}
+.rule-search{padding:0 var(--space-3);color:var(--sub);width:min(32%,320px);min-height:calc(var(--hit) + 8px)}
+.rule-search:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.rule-search input{background:none;color:var(--ink);border:0;font:inherit;outline:none;min-height:var(--hit);width:100%;min-width:0}
+.rule-search input::placeholder{color:var(--sub)}
+.rule-group{--tone:var(--gold);margin-bottom:var(--space-5)}
+.rule-group[data-tone="1"]{--tone:var(--lavender)}
+.rule-group[data-tone="2"]{--tone:var(--skyblue)}
+.rule-group h2{font-size:var(--title);margin:0 4px var(--space-2);display:flex;align-items:center;gap:var(--space-2)}
+.rule-group h2 small{font-size:var(--label);font-weight:550}
+.rule-group .panel{padding:0 var(--space-4)}
+.rule-item{display:grid;align-items:center;column-gap:var(--space-4);grid-template-columns:minmax(0,1fr) minmax(165px,21%) 70px 70px var(--hit);min-height:78px}
+.rule-item:has(~.rule-item:not([hidden])){border-bottom:1px solid var(--rule)}
+.rule-name{text-align:left;justify-content:start;gap:var(--space-3);padding:var(--space-3) 2px;overflow-wrap:anywhere;align-self:stretch}
+.rule-name i{background:color-mix(in srgb,var(--tone) 12%,var(--panel));color:var(--tone);width:40px;min-height:40px;flex:none;border-radius:var(--radius-md)}
+.rule-name b{display:block;line-height:1.4}
+.rule-name small{display:block;margin-top:3px}
+.rule-state{color:var(--accent)}
+.rule-item[data-state=off] :is(.rule-state,i){color:var(--sub)}
+.rule-item[data-state=unavailable] :is(.rule-state,i){color:var(--warning)}
+.rule-time{display:grid;gap:2px;color:var(--ink);font-size:var(--label)}
+.rule-action{color:var(--sub);min-width:var(--hit);font-size:var(--label);gap:6px;padding-inline:var(--space-2)}
+.rule-action ha-icon{--mdc-icon-size:18px}
+.rule-item .toggle{grid-column:-2}
+.rule-item .toggle[aria-checked=true] i{background:var(--active)}
+.rule-empty{display:grid;justify-items:center;gap:var(--space-3);padding-block:42px}
+.rule-empty>ha-icon{--mdc-icon-size:32px;color:var(--symbol)}
+@media(hover:hover){
+  .rule-action:hover,.rule-filter:hover,.rule-page .tools .rule-manage:hover{background:var(--quiet);color:var(--accent)}
+  .rule-name:hover b{color:var(--accent)}
+}
+@container(max-width:910px){
+  .rule-item{column-gap:var(--space-2);grid-template-columns:minmax(0,1fr) minmax(165px,25%) repeat(3,var(--hit))}
+  .rule-action span{display:none}
+  .rule-filter{padding:0 var(--space-3)}
+}
+@container(max-width:720px){
+  .rule-page .tools :is(.rule-add,.rule-manage){display:none}
+  .rule-page .tools .theme{width:auto;padding-inline:var(--space-3)}
+  .rule-page .theme span{display:block}
+  .rule-tools{flex-direction:column-reverse;gap:var(--space-2);margin-bottom:var(--space-4)}
+  .rule-search{width:100%;min-height:var(--hit)}
+  .rule-search input{font-size:16px}
+  .rule-filters{width:100%;gap:0}
+  .rule-filter{flex:1;padding:0;gap:4px;font-size:var(--caption)}
+  .rule-group{margin-bottom:var(--space-4)}
+  .rule-group .panel{padding:0 var(--space-3)}
+  .rule-item{grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:0;row-gap:4px;padding:var(--space-2) 0}
+  .rule-name{grid-column:1/-2;gap:var(--space-2);padding:0 2px}
+  .rule-name b{font-size:var(--label)}
+  .rule-name i{width:36px;min-height:36px}
+  .rule-name small{margin-top:1px}
+  .rule-time{grid-column:1/3;grid-row:2;display:flex;align-items:center;gap:4px;font-size:var(--caption);flex-wrap:wrap;color:var(--sub)}
+  .rule-action{grid-row:2;min-height:var(--hit)}
+  .rule-item .toggle{grid-row:1}
+}
+@container(max-width:365px){
+  .rule-filter,.rule-filter b{font-size:12px;gap:2px}
+  .rule-group .panel{padding:0 var(--space-2)}
+  .rule-time,.rule-time small{font-size:12px}
+}
 @media (forced-colors:active){
   .toggle i,.choice,.sample,.mode,.pick[aria-pressed=true]{border:1px solid ButtonText}
   .toggle i:after{background:ButtonText}

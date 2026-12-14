@@ -168,6 +168,13 @@ const graph = (title, icon, entities) => ({
   items: [{ type: 'history-graph', entities, hours_to_show: 24 }],
 })
 export const views = {
+  automations: {
+    groups: [
+      { title: '灯光联动', prefix: '照明 ·' },
+      { title: '日常提醒', prefix: '提醒 ·' },
+      { title: '系统运维', prefix: '系统 ·' },
+    ],
+  },
   overview: {
     rooms,
     lights,
@@ -250,3 +257,20 @@ export const views = {
 }
 for (const [path, view] of Object.entries(views))
   Object.assign(view, { type: 'custom:feng-panel', path, lampIds })
+
+for (const [name, alias, glyph, state, last] of [
+  ['timer', '照明 · 阅读灯定时', 'lightbulb-night-outline', 'on', 12],
+  ['porch', '照明 · 门廊感应灯', 'outdoor-lamp', 'off', 42],
+  ['notify', '提醒 · 阳台有雨', 'weather-pouring', 'on', null],
+  ['water', '提醒 · 浇花时间', 'watering-can-outline', 'on', 136],
+  ['battery', '系统 · 电量不足', 'battery-alert-variant-outline', 'unavailable', null],
+  ['backup', '系统 · 备份完成', 'cloud-check-outline', 'on', 288],
+]) {
+  add('automation.' + name, state, {
+    id: 'demo_' + name,
+    friendly_name: alias,
+    icon: glyph,
+    current: 0,
+    last_triggered: last ? new Date(Date.now() - last * 60000).toISOString() : null,
+  })
+}

@@ -69,6 +69,8 @@ try {
         return bad
       }, name)
       assert.deepEqual(issues, [], name + ' ' + width + 'px ' + issues.join(','))
+      if (width === 1450 && name === 'automations') await shot('05-automations')
+      if (width === 390 && name === 'automations') await shot('06-automations')
       if (width === 1450 && name === 'rooms') await shot('01-rooms')
       if (width === 390 && name === 'batteries') await shot('04-batteries')
       count++
@@ -152,6 +154,55 @@ try {
         .shadowRoot.querySelector('[data-field=mode]')
         .textContent.includes('制热'),
     )
+  }
+  for (const width of [390, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    await show('automations', width === 390 ? 'light' : 'dark')
+    const search = first('.rule-search input')
+    const visible = page.locator('.rule-item:visible')
+    assert.equal(await visible.count(), 6)
+    await search.fill('日常提醒')
+    assert.equal(await visible.count(), 2)
+    await first('.rule-filter[data-key=off]').click()
+    await first('[data-do=rule-reset]').click()
+    assert.equal(await visible.count(), 6)
+    assert.ok(await first('.rule-item[data-state=unavailable] .toggle').isDisabled())
+    const toggle = first('.rule-item[data-id="automation.timer"] .toggle')
+    await toggle.click()
+    await page.keyboard.press('Escape')
+    await first('.confirm-device').waitFor({ state: 'detached' })
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    await toggle.click()
+    await first('.confirm-device [value=accept]').click()
+    await first('.rule-item[data-id="automation.timer"][data-state=off]').waitFor()
+    await toggle.click()
+    await first('.rule-item[data-id="automation.timer"][data-state=on]').waitFor()
+    await search.fill('新规则')
+    await page.evaluate(() => {
+      const el = document.querySelector('feng-panel')
+      el.hass = {
+        ...el.hass,
+        states: {
+          ...el.hass.states,
+          'automation.extra': {
+            entity_id: 'automation.extra',
+            attributes: { friendly_name: '新规则 <x>' },
+            state: 'on',
+          },
+        },
+      }
+    })
+    assert.equal(await visible.count(), 1)
+    assert.equal(await visible.locator('.rule-action').count(), 0)
+    assert.equal(await visible.locator('b').textContent(), '新规则 <x>')
+    await page.evaluate(() => {
+      const el = document.querySelector('feng-panel')
+      const states = { ...el.hass.states }
+      delete states['automation.extra']
+      el.hass = { ...el.hass, states }
+    })
+    await search.fill('')
+    assert.equal(await visible.count(), 6)
   }
   // 同一个模拟灯光应出现在三个入口。状态推送不应重新读取注册表。
   for (const width of [320, 1450]) {

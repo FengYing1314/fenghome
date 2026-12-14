@@ -1,6 +1,6 @@
 # FengHome
 
-给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维共用一套控件。点名称看详情，点开关操作，调档位时看设备实际支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
+给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维与独立的[自动化页](#自动化侧栏)共用一套控件。点名称看详情，点开关操作，调档位时看设备实际支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
 
 [设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [本地预览](#本地预览)
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | <img src="docs/02-mode.png" width="240" alt="浅色模式下从底部选择空调运行模式"> | <img src="docs/03-confirm.png" width="240" alt="确认断电前显示功率和后果，默认取消"> | <img src="docs/04-batteries.png" width="240" alt="电池页标出低电量并按电量排序"> |
 
-四张图片均来自模拟家庭。图 1 的温湿度读数各自打开历史。图 2 把模式选择和电源分开。图 3 让用户在断电之前看到功率。图 4 用文字和颜色提示低电量。外观提供雾蓝、紫藤、琥珀、岩灰四种强调色，明暗偏好只保存在当前浏览器和当前站点。
+图片均来自模拟家庭。图 1 的温湿度读数各自打开历史。图 2 把模式选择和电源分开。图 3 让用户在断电之前看到功率。图 4 用文字和颜色提示低电量。外观提供雾蓝、紫藤、琥珀、岩灰四种强调色，明暗偏好只保存在当前浏览器和当前站点。
 
 ## 给已有房间加设备
 
@@ -44,13 +44,13 @@ npm run demo
 
 ## 接到自己的 HA
 
-1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r8.2/` 下放入以下八个文件，保持相对路径。这个静态目录只放通用脚本。
-2. 在仪表盘资源中注册 `/local/fenghome/r8.2/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r9/` 下放入以下九个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r9/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
 3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
 4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
 
 ```text
-art.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
+art.js  automations.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
 ```
 
 ```yaml
@@ -91,7 +91,36 @@ views:
 
 跨页同步需要在 overview、rooms、lights 和 batteries 四张卡片使用同一份 `deviceLabels`，并给没有 rooms 的卡片配置 `deviceRooms` 区域名称数组。用 `devicePinned` 实体 ID 数组保护已固定的控件。单独配置的插座应带 `guard: socket`。摄像机、存储和录像的保护规则见[设计规范](.agents/skills/fenghome-design/references/design.md)。
 
-### 可选的批量清单
+## 自动化侧栏
+
+[桌面预览](docs/05-automations.png) · [手机预览](docs/06-automations.png) · [本地模拟](http://127.0.0.1:5173/demo/?page=automations)
+
+单独创建一个名为「自动化」的仪表盘，例如使用路径 `home-automations`，图标 `mdi:robot-outline`。选中侧边栏显示和仅管理员可见。在新仪表盘内使用以下配置，主面板的七个视图保持原样。按需将 `dashboard` 改成主面板的路径。
+
+```yaml
+views:
+  - title: 自动化
+    type: panel
+    path: rules
+    cards:
+      - type: custom:feng-panel
+        path: automations
+        dashboard: /home-rooms
+        groups:
+          - title: 灯光联动
+            prefix: "照明 ·"
+            icon: mdi:lightbulb-outline
+          - title: 日常提醒
+            prefix: "提醒 ·"
+            icon: mdi:bell-outline
+```
+
+- 列表从 HA 当前可见的 `automation.*` 实体生成。按名称前缀匹配首个分组，未匹配的归入「其他自动化」。不设置 groups 时全部显示在一起。新建或重命名规则后，列表随 HA 状态更新。
+- 点名称查看详情，开关控制启用状态。停用需要确认，正在执行的动作可能中止。列表不提供直接运行操作。
+- 「上次触发」读取实体的 last_triggered，按 HA 时区显示。没有记录时仍可检查原生追踪。已启用不代表正在执行，也不代表上次执行成功。
+- 管理员可新建、管理规则。带可用编辑 ID 的条目还可直接跳转到 HA 的编辑和追踪页。搜索支持分组、名称和实体 ID，可同时按状态过滤。
+
+## 可选的批量清单
 
 没有标签管理权限或需要固定名称、手工指定功率来源时，可以在本地维护一个 JSON 数组。以下为示例 `devices.json`。同一实体只选择一种接入方式。
 
@@ -121,4 +150,4 @@ npm run test:ui
 npm run screenshots
 ```
 
-可用环境变量 `FENGHOME_BROWSER` 指定已有 Chromium 内核浏览器的可执行文件。UI 检查覆盖 7 页 × 13 个宽度，另测两档宽度的菜单、取消、空调步进、主题、标签接入与跨页同步。模拟器不能代替真实设备回报、HA 原生卡片和手机 WebView 验收。
+可用环境变量 `FENGHOME_BROWSER` 指定已有 Chromium 内核浏览器的可执行文件。UI 检查覆盖 8 页 × 13 个宽度，另测两档宽度的菜单、取消、空调步进、主题、标签接入、跨页同步、自动化筛选与停用确认。模拟器不能代替真实设备回报、HA 原生卡片和手机 WebView 验收。
