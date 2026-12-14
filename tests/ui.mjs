@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { views } from '../demo/data.js'
 
 const screenshots = process.argv.includes('--screenshots')
+const screensOnly = process.argv.includes('--display-shots')
 const browser = await chromium.launch({ executablePath: process.env.FENGHOME_BROWSER || undefined })
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' })
@@ -36,7 +37,7 @@ try {
       { name, theme },
     )
   const shot = async (file) => {
-    if (screenshots)
+    if (screenshots || (screensOnly && file.includes('display')))
       await page.screenshot({ path: 'docs/' + file + '.png', animations: 'disabled' })
   }
   await first('.room-panel').waitFor()
@@ -49,7 +50,9 @@ try {
         const panel = document.querySelector('feng-panel')
         const root = panel.shadowRoot
         if (panel.config.path !== path || !root.querySelector('h1')) return ['页面未加载']
-        const list = root.querySelectorAll('button,.panel,.ctrl,nav,main,.ac-top,.wrap,.room-stats')
+        const list = root.querySelectorAll(
+          'button,.panel,.ctrl,nav,main,.ac-top,.wrap,.room-stats,.display-panel',
+        )
         const bad = [...list]
           .filter(
             (el) =>
@@ -203,6 +206,44 @@ try {
     })
     await search.fill('')
     assert.equal(await visible.count(), 6)
+  }
+  for (const width of [320, 390, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    const theme = width === 1450 ? 'dark' : 'light'
+    await show('overview', theme)
+    const button = first('.display-off')
+    const report = first('.display-readout')
+    assert.ok(await button.isEnabled())
+    if (width === 390) await shot('07-display')
+    await button.click()
+    assert.equal(await button.getAttribute('aria-busy'), 'true')
+    await first('.display-panel[data-state=off]').waitFor()
+    assert.ok(await button.isDisabled())
+    assert.match(await report.textContent(), /键鼠唤醒/)
+    await show('lights', theme)
+    assert.ok(await button.isDisabled())
+    assert.equal(await button.textContent(), '已熄屏')
+    if (width === 1450) await shot('08-display')
+    const setDisplay = (state) =>
+      page.evaluate((state) => {
+        const el = document.querySelector('feng-panel')
+        const id = el.config.display.sensor
+        const old = el.hass.states
+        el.hass = {
+          ...el.hass,
+          states: {
+            ...old,
+            [id]: { ...old[id], state, attributes: { screens: 3, lit: state === 'on' ? 3 : 0 } },
+          },
+        }
+      }, state)
+    await setDisplay('offline')
+    assert.ok(await button.isDisabled())
+    assert.equal(await button.textContent(), '离线')
+    await setDisplay('on')
+    assert.ok(await button.isEnabled())
+    assert.equal(await page.locator('.display-panel [role=switch]').count(), 0)
+    assert.equal(await page.locator('.lighting .lamp').count(), views.lights.lampIds.length)
   }
   // 同一个模拟灯光应出现在三个入口。状态推送不应重新读取注册表。
   for (const width of [320, 1450]) {

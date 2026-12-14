@@ -170,3 +170,37 @@ export function landscape() {
    .join('')}</g>
  </svg>`
 }
+
+// 以屏幕数量选择构图。显示器亮灭由外层状态统一控制。
+export function displayArt(count) {
+  const layouts = {
+    1: [[38, 8, 84, 49]],
+    2: [
+      [5, 14, 73, 43],
+      [82, 14, 73, 43],
+    ],
+    3: [
+      [5, 5, 29, 52],
+      [38, 14, 66, 43],
+      [108, 25, 47, 32],
+    ],
+  }
+  const screens = layouts[count] || layouts[1]
+  return `<svg viewBox="0 0 160 76" aria-hidden="true" fill="none">
+ <path d="M4 69H156" stroke="currentColor" stroke-width="2" opacity=".34" stroke-linecap="round"/>
+ ${screens
+   .map(
+     ([x, y, w, h], i) => `<g transform="translate(${x} ${y})">
+ <path d="M${w / 2} ${h}v9m-9 1h18" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+ <rect width="${w}" height="${h}" rx="4.5" fill="currentColor"/>
+ <svg x="3" y="3" width="${w - 6}" height="${h - 6}" viewBox="0 0 60 38" preserveAspectRatio="xMidYMid slice">
+ <rect width="60" height="38" class="glass"/>
+ <g class="wallpaper">
+ <circle cx="${i === 1 ? 43 : 27}" cy="11" r="5" fill="#ffdb9b"/>
+ <path d="M0 21 13 16 28 24 46 14 60 19V38H0Z" fill="#9698d6"/>
+ <path d="M0 15 24 28 37 23 60 31V38H0Z" fill="#5169a5"/>
+ <path d="M0 31 16 27 30 33 60 20V38H0Z" fill="#324673"/>
+ </g></svg></g>`,
+   )
+   .join('')}</svg>`
+}

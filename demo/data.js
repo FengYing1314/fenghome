@@ -167,6 +167,10 @@ const graph = (title, icon, entities) => ({
   icon,
   items: [{ type: 'history-graph', entities, hours_to_show: 24 }],
 })
+const displayControls = {
+  sensor: add('sensor.desk_displays', 'on', { screens: 3, lit: 3 }),
+  button: add('button.desk_blank', 'unknown'),
+}
 export const views = {
   automations: {
     groups: [
@@ -176,6 +180,7 @@ export const views = {
     ],
   },
   overview: {
+    display: displayControls,
     rooms,
     lights,
     batteries,
@@ -193,6 +198,7 @@ export const views = {
     powerMeters: { [socket.entity]: add('sensor.desk_power', 68, { unit_of_measurement: 'W' }) },
   },
   lights: {
+    display: displayControls,
     groups: [
       {
         items: [

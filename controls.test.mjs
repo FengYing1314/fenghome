@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { command, optionLabel } from './controls.js'
+import { command, displayState, optionLabel } from './controls.js'
 
 const ac = {
   entity_id: 'climate.room',
@@ -46,4 +46,24 @@ test('变温室只精简显示，服务收到完整档位', () => {
   assert.equal(optionLabel(raw), '-3°C（鱼鲜）')
   assert.equal(command(s, 'option', raw).data.option, raw)
   assert.equal(command(s, 'option', '-3°C'), null)
+})
+
+test('显示器只允许按下熄屏按钮，首次使用允许按钮没有历史时间', () => {
+  const s = { entity_id: 'sensor.desk', state: 'on', attributes: { screens: 3, lit: 2 } }
+  const b = { entity_id: 'button.blank', state: 'unknown' }
+  const request = command(s, 'blank', b)
+  assert.equal(request.domain, 'button')
+  assert.equal(request.service, 'press')
+  assert.deepEqual(request.data, { entity_id: b.entity_id })
+  assert.equal(displayState(s, b).detail, '2 / 3 块屏幕亮着')
+  assert.equal(request.matches({ ...b, state: 'off' }), false)
+  assert.equal(request.matches({ ...s, state: 'offline' }), false)
+  assert.equal(request.matches({ ...s, state: 'off' }), true)
+  assert.equal(command(s, 'power'), null)
+  for (const wrong of ['switch.desk', 'light.desk', 'script.desk'])
+    assert.equal(command(s, 'blank', { ...b, entity_id: wrong }), null)
+  for (const state of ['off', 'offline', 'unknown', 'unavailable'])
+    assert.equal(command({ ...s, state }, 'blank', b), null)
+  assert.equal(command(s, 'blank', { ...b, state: 'unavailable' }), null)
+  assert.equal(command(s, 'blank', undefined), null)
 })

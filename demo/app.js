@@ -101,6 +101,27 @@ panel.hass = {
   },
   async callService(domain, service, data) {
     await new Promise((resolve) => setTimeout(resolve, 300))
+    if (
+      domain === 'button' &&
+      service === 'press' &&
+      data.entity_id === views.overview.display.button
+    ) {
+      const { sensor, button } = views.overview.display
+      const old = panel.hass.states
+      panel.hass = {
+        ...panel.hass,
+        states: {
+          ...old,
+          [button]: { ...old[button], state: new Date().toISOString() },
+          [sensor]: {
+            ...old[sensor],
+            state: 'off',
+            attributes: { ...old[sensor].attributes, lit: 0 },
+          },
+        },
+      }
+      return
+    }
     const id = data.entity_id,
       s = panel.hass.states[id],
       attributes = { ...s.attributes }

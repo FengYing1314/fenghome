@@ -2,9 +2,9 @@ import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automa
 import { applyDevices, labeledDevices } from './devices.js'
 import { palettes } from './tokens.js'
 import { openPicker, confirmDevice } from './picker.js'
-import { scene, landscape } from './art.js'
+import { scene, landscape, displayArt } from './art.js'
 import { clamp, display, keyOf, metric, number, trend, unavailable } from './metrics.js'
-import { command, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
+import { command, displayState, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
 import { style } from './style.js'
 
 const esc = (text) =>
@@ -151,6 +151,11 @@ class FengPanel extends HTMLElement {
       return this.filterRules()
     }
     if (op === 'rule-top') return this.root.querySelector('.wrap').scrollTo({ top: 0 })
+    if (op === 'blank') {
+      const screen = this.config.display
+      if (screen?.sensor === key) await this.operate(btn, this.hass.states[screen.button])
+      return
+    }
     if (op === 'choice') {
       return openPicker(btn, this.hass.states[key], (value) => this.operate(btn, value))
     }
@@ -832,6 +837,35 @@ class FengPanel extends HTMLElement {
       'fridge fridge-' + (full ? 'full' : layout),
     )
   }
+  displayPanel() {
+    const screen = this.config.display
+    if (!screen?.sensor || !screen.button) return ''
+    const { sensor, button, name = '电脑显示器' } = screen
+    const attr = this.bind([sensor, button], (panel) => {
+      const reading = this.hass.states[sensor]
+      const { mode, detail, label } = displayState(reading, this.hass.states[button])
+      const busy = this.busy.has(sensor)
+      const target = panel.querySelector('.display-off')
+      const picture = panel.querySelector('.display-art')
+      const count = String(reading?.attributes?.screens ?? 0)
+      if (picture.dataset.count !== count) {
+        picture.dataset.count = count
+        picture.innerHTML = displayArt(Number(count))
+      }
+      panel.dataset.state = mode
+      panel.querySelector('.display-readout').textContent = busy ? '正在确认显示状态' : detail
+      panel.querySelector('.display-hint').hidden = mode !== 'on'
+      target.disabled = busy || mode !== 'on'
+      target.setAttribute('aria-busy', String(busy))
+      target.querySelector('span').textContent = busy ? '熄屏中' : label
+    })
+    const body = `<span class="display-art" aria-hidden="true"></span>
+      <span class="display-copy"><b>${esc(name)}</b><small role="status" class="display-readout"></small></span>`
+    return `<section class="panel display-panel" ${attr}>
+      ${info(sensor, body, 'display-info')}
+      <small class="display-hint">只熄屏，电脑继续运行</small>
+      ${action('blank', sensor, icon('monitor-off') + '<span></span>', 'display-off', `disabled data-label="${esc(name)}" title="仅熄灭显示器，电脑继续运行"`)}</section>`
+  }
   overview() {
     const { rooms, lights, assist, weather, camera, system, backup, batteries, climate, activity } =
       this.config
@@ -901,7 +935,7 @@ class FengPanel extends HTMLElement {
         '<div class="controls">' + cards.map((c) => this.control(c)).join('') + '</div>',
       )
     const backupCard = { name: '最近备份', entity: backup, icon: 'backup-restore' }
-    return `${hero}<div class="shortcuts">${shortcuts}</div>
+    return `${hero}<div class="shortcuts">${shortcuts}</div>${this.displayPanel()}
       ${heading('房间', link('rooms', '查看全部'))}
       <div class="grid room-grid">${rooms.map((r) => this.roomHeader(r, false)).join('')}</div>
       ${this.refrigerator('compact')}
@@ -1056,6 +1090,7 @@ class FengPanel extends HTMLElement {
         title('灯具', 'lightbulb-group-outline', status),
         `<div class="lighting">${fixtures.map((c) => this.control(c)).join('')}</div>`,
       ) +
+      this.displayPanel() +
       (linked.length
         ? `<div class="linked">${this.section({ title: '感应与自动化', icon: 'motion-sensor', items: linked })}</div>`
         : '')
