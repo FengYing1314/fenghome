@@ -2,7 +2,7 @@
 
 给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维与独立的[自动化页](#自动化侧栏)共用一套控件。点名称看详情，点开关操作，调档位时看设备实际支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
 
-[设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [显示器控制](#显示器控制) · [本地预览](#本地预览)
+[设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [显示器控制](#显示器控制) · [游戏服状态](#游戏服状态) · [本地预览](#本地预览)
 
 ![桌面深色房间页，设备较多的房间排在第一行](docs/01-rooms.png)
 
@@ -44,8 +44,8 @@ npm run demo
 
 ## 接到自己的 HA
 
-1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r11/` 下放入以下九个文件，保持相对路径。这个静态目录只放通用脚本。
-2. 在仪表盘资源中注册 `/local/fenghome/r11/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r12/` 下放入以下九个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r12/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
 3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
 4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
 
@@ -90,6 +90,30 @@ views:
 | ops | groups、metricPrefix、hostName、hostDescription。指标定义见 [metrics.js](metrics.js)，需要自行提供相应传感器 |
 
 跨页同步需要在 overview、rooms、lights 和 batteries 四张卡片使用同一份 `deviceLabels`，并给没有 rooms 的卡片配置 `deviceRooms` 区域名称数组。用 `devicePinned` 实体 ID 数组保护已固定的控件。单独配置的插座应带 `guard: socket`。摄像机、存储和录像的保护规则见[设计规范](.agents/skills/fenghome-design/references/design.md)。
+
+## 游戏服状态
+
+[手机预览](docs/09-server.png) · [桌面预览](docs/10-server.png)
+
+在运维页的 `custom:feng-panel` 卡片上配置可选的 minecraft 字段。点服务器地址复制，点数值查看历史。未配置时隐藏整个区块。
+
+```yaml
+minecraft:
+  prefix: sensor.demo_mc_
+  address: play.example.org
+```
+
+所有读数来自 HA。示例使用模拟数据，真实环境需自行采集。以下字段名加上同一前缀即为实体 ID。
+
+| 后缀 | 含义 |
+| --- | --- |
+| telemetry | 状态为 Unix 时间戳，单位秒。属性 slots 为人数上限，version 为版本说明 |
+| status | online 有人、idle 空闲、offline 服务不可达。采样超过 120 秒时标记数据过期 |
+| players、tps、mspt | 在线人数、每秒刻数、每刻平均耗时（毫秒） |
+| mem、heap | 容器内存、JVM 堆占用，输入单位 MiB，页面换算成 GiB |
+| cpu、uptime、ping | 占用 CPU 配额的百分比、运行秒数、本机服务器列表请求耗时（毫秒） |
+
+空服显示 0 人。离线、过期或未采集的读数用横线占位。本机响应只衡量采集端到服务端的耗时，外网玩家的延迟取决于各自的网络。前端无需游戏账号或控制台凭据。
 
 ## 显示器控制
 

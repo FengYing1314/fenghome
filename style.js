@@ -57,6 +57,39 @@ header{margin-bottom:var(--space-4)}
 .native+.native,.native+.controls,.controls+.native{margin-top:var(--space-3)}
 .native:empty{min-height:68px;background:var(--quiet)}
 /* 运维 */
+.game-panel{margin-bottom:var(--gutter);background:linear-gradient(120deg,color-mix(in srgb,var(--skyblue) 7%,var(--panel)),var(--panel) 60%)}
+.game-header,.game-header h2,.game-state,.game-copy{display:flex;align-items:center;gap:var(--space-2)}
+.game-header{gap:var(--space-3);margin-bottom:var(--space-3);flex-wrap:wrap}
+.game-header h2{font-size:var(--section)}
+.game-header h2 ha-icon{color:var(--skyblue);--mdc-icon-size:24px}
+.game-state,.game-copy{min-height:var(--hit);font-size:var(--label);color:var(--accent);padding:0 var(--space-2);border-radius:var(--radius-sm)}
+.game-state{order:1}
+.game-state:before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
+.game-state.problem{color:var(--warning)}
+.game-version{font-size:var(--label);color:var(--sub)}
+.game-copy{order:2;margin-left:auto;min-width:0;max-width:100%;user-select:text}
+.game-copy span{overflow-wrap:anywhere}
+.game-copy ha-icon{--mdc-icon-size:17px;flex:none}
+.game-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--space-2)}
+.game-value{padding:var(--space-3);min-width:0;overflow-wrap:anywhere;border-radius:var(--radius-md);background:var(--quiet)}
+.game-value strong{display:block;font-size:var(--title);margin-top:var(--space-1)}
+.game-value:first-child strong{color:var(--accent)}
+@media(hover:hover){
+ .game-copy:hover,.game-state:hover,.game-value:hover{background:color-mix(in srgb,var(--accent) 10%,var(--quiet))}
+}
+@container(max-width:1210px){
+ .game-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@container(max-width:720px){
+ .game-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--space-1);margin-bottom:var(--space-2)}
+ .game-header h2{font-size:var(--title)}
+ .game-state{margin-left:auto;grid-row:1;grid-column:2}
+ .game-version{grid-row:2;grid-column:1;font-size:var(--caption)}
+ .game-copy{grid-row:2;grid-column:2;max-width:calc(100cqw - 172px);font-size:var(--caption);padding-inline:var(--space-1)}
+ .game-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .game-value{padding:var(--space-2) var(--space-3)}
+ .game-value strong{font-size:var(--body)}
+}
 .primary-tone{--tone:var(--accent)}
 .gold{--tone:var(--gold)}
 .sky{--tone:var(--skyblue)}

@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { amount, duration, metric, number, speed, trend } from './metrics.js'
+import {
+  amount,
+  duration,
+  gameMetric,
+  gameStatus,
+  metric,
+  number,
+  speed,
+  trend,
+} from './metrics.js'
 import { migrate } from './migrate.mjs'
 
 test('离线、缺失和 0 分开处理', () => {
@@ -45,4 +54,17 @@ test('拒绝丢弃不一致的旧配置，已迁移时不重复生成', () => {
   assert.throws(() => migrate({ views: [v({ a: 1 }), v({ a: 2 })] }), /不一致/)
   const current = { views: [{ cards: [{ type: 'custom:feng-panel' }] }] }
   assert.equal(migrate(current), current)
+})
+
+test('游戏服保留空服的零值，断线和过期独立显示', () => {
+  assert.equal(gameStatus('100', 'idle', 110), '空闲')
+  assert.equal(gameStatus(100, 'online', 110), '在线')
+  assert.equal(gameStatus(100, 'offline', 110), '离线')
+  assert.equal(gameStatus(100, 'online', 220), '数据过期')
+  assert.equal(gameStatus(null, 'idle', 110), '数据过期')
+  assert.equal(gameMetric('players', '0', { slots: 8 }), '0 / 8')
+  assert.equal(gameMetric('players', 'unavailable', { slots: 8 }), '—')
+  assert.equal(gameMetric('mspt', '0.25'), '0.25 ms')
+  assert.equal(gameMetric('mem', '1536'), '1.5 GiB')
+  assert.equal(gameMetric('uptime', '3780'), '1 小时 3 分')
 })

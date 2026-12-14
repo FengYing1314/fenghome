@@ -5,6 +5,7 @@ import { views } from '../demo/data.js'
 
 const screenshots = process.argv.includes('--screenshots')
 const screensOnly = process.argv.includes('--display-shots')
+const gamesOnly = process.argv.includes('--game-shots')
 const browser = await chromium.launch({ executablePath: process.env.FENGHOME_BROWSER || undefined })
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' })
@@ -37,7 +38,11 @@ try {
       { name, theme },
     )
   const shot = async (file) => {
-    if (screenshots || (screensOnly && file.includes('display')))
+    if (
+      screenshots ||
+      (screensOnly && file.includes('display')) ||
+      (gamesOnly && file.includes('server'))
+    )
       await page.screenshot({ path: 'docs/' + file + '.png', animations: 'disabled' })
   }
   await first('.room-panel').waitFor()
@@ -72,6 +77,12 @@ try {
         return bad
       }, name)
       assert.deepEqual(issues, [], name + ' ' + width + 'px ' + issues.join(','))
+      if (name === 'ops') {
+        assert.equal(await page.locator('.game-value').count(), 8)
+        assert.equal(await first('.game-value strong').textContent(), '3 / 8')
+        if (width === 390) await shot('09-server')
+        if (width === 1450) await shot('10-server')
+      }
       if (width === 1450 && name === 'automations') await shot('05-automations')
       if (width === 390 && name === 'automations') await shot('06-automations')
       if (width === 1450 && name === 'rooms') await shot('01-rooms')

@@ -167,6 +167,13 @@ const graph = (title, icon, entities) => ({
   icon,
   items: [{ type: 'history-graph', entities, hours_to_show: 24 }],
 })
+const game = {
+  telemetry: Math.floor(Date.now() / 1000), status: 'online', players: 3, tps: 19.96,
+  mspt: 12.73, mem: 1600, heap: 960, cpu: 21.5, uptime: 19440, ping: 6.2,
+}
+for (const [key, value] of Object.entries(game)) {
+  add('sensor.demo_mc_' + key, value, key === 'telemetry' ? { slots: 8, version: 'Paper 26.3' } : {})
+}
 const displayControls = {
   sensor: add('sensor.desk_displays', 'on', { screens: 3, lit: 3 }),
   button: add('button.desk_blank', 'unknown'),
@@ -257,6 +264,7 @@ export const views = {
   },
   batteries: { batteries },
   ops: {
+    minecraft: { prefix: 'sensor.demo_mc_', address: 'play.example.org' },
     hostName: '家庭服务器',
     hostDescription: '演示主机',
     groups: [{ items: ops }, graph('宽带速率', 'wan', ['sensor.host_down', 'sensor.host_upload'])],

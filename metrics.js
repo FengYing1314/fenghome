@@ -138,3 +138,33 @@ export function trend(series, end) {
     return d
   })
 }
+
+// 过期读数和服务离线要单独说明，不能把未知玩家数显示为零。
+export function gameStatus(timestamp, status, now = Date.now() / 1000) {
+  const sample = number(timestamp)
+  if (sample == null || now < sample - 5 || now - sample >= 120) return '数据过期'
+  if (status === 'online') return '在线'
+  if (status === 'idle') return '空闲'
+  return status === 'offline' ? '离线' : '暂无数据'
+}
+
+export function gameMetric(key, value, attrs = {}) {
+  const n = number(value)
+  if (n == null || n < 0) return '—'
+  switch (key) {
+    case 'players':
+      return number(attrs.slots) > 0 ? n + ' / ' + attrs.slots : String(n)
+    case 'mem':
+    case 'heap':
+      return decimal(n / 1024, 2) + ' GiB'
+    case 'cpu':
+      return decimal(n) + '%'
+    case 'uptime':
+      return n < 60 ? Math.floor(n) + ' 秒' : duration(n / 3600)
+    case 'ping':
+    case 'mspt':
+      return decimal(n, 2) + ' ms'
+    default:
+      return String(decimal(n, 2))
+  }
+}

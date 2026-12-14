@@ -3,7 +3,17 @@ import { applyDevices, labeledDevices } from './devices.js'
 import { palettes } from './tokens.js'
 import { openPicker, confirmDevice } from './picker.js'
 import { scene, landscape, displayArt } from './art.js'
-import { clamp, display, keyOf, metric, number, trend, unavailable } from './metrics.js'
+import {
+  clamp,
+  display,
+  gameMetric,
+  gameStatus,
+  keyOf,
+  metric,
+  number,
+  trend,
+  unavailable,
+} from './metrics.js'
 import { command, displayState, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
 import { style } from './style.js'
 
@@ -141,6 +151,15 @@ class FengPanel extends HTMLElement {
       return
     }
     const { do: op, key } = btn.dataset
+    if (op === 'copy-game' && key === this.config.minecraft?.address) {
+      try {
+        await navigator.clipboard.writeText(key)
+        this.notice('已复制服务器地址')
+      } catch {
+        this.notice('请手动复制 ' + key)
+      }
+      return
+    }
     if (op === 'rule-filter' || op === 'rule-reset') {
       this.ruleFilter = key || 'all'
       if (op === 'rule-reset') {
@@ -518,6 +537,68 @@ class FengPanel extends HTMLElement {
     })}></div>`
   }
 
+  gamePanel() {
+    const settings = this.config.minecraft
+    if (!settings?.prefix) return ''
+    const id = (key) => settings.prefix + key
+    const clock = id('telemetry')
+    const deps = [clock, id('status')]
+    const attrs = () => this.hass.states[clock]?.attributes || {}
+    const status = () => gameStatus(this.raw(clock), this.raw(id('status')))
+    const available = () => ['在线', '空闲'].includes(status())
+    const badge = info(
+      id('status'),
+      this.text(deps, status),
+      'game-state',
+      this.bind(deps, (el) => {
+        el.classList.toggle('problem', !available())
+      }),
+    )
+    const fields = [
+      ['players', '在线玩家'],
+      ['tps', 'TPS'],
+      ['mspt', '每刻耗时'],
+      ['mem', '容器内存'],
+      ['heap', '堆内存'],
+      ['cpu', 'CPU 配额占用'],
+      ['ping', '本机响应'],
+      ['uptime', '运行时长'],
+    ]
+    const cells = fields
+      .map(([key, label]) => {
+        const entity = id(key)
+        const value = this.text([...deps, entity], () => {
+          if (!available()) return '—'
+          return gameMetric(key, this.raw(entity), attrs())
+        })
+        return info(
+          entity,
+          '<small>' + label + '</small><strong>' + value + '</strong>',
+          'game-value',
+        )
+      })
+      .join('')
+    const version = this.text(
+      deps,
+      () => (available() ? attrs().version || 'Java 版' : 'Java 版'),
+      'game-version',
+    )
+    const address = settings.address
+      ? action(
+          'copy-game',
+          settings.address,
+          '<span>' + esc(settings.address) + '</span>' + icon('content-copy'),
+          'game-copy',
+          'aria-label="复制服务器地址"',
+        )
+      : ''
+    return box(
+      `<div class="game-header"><h2>${icon('cube-outline')}Minecraft</h2>${badge}${version}${address}</div>`,
+      '<div class="game-grid">' + cells + '</div>',
+      'game-panel',
+    )
+  }
+
   ops() {
     const all = this.config.groups.flatMap((group) => group.items)
     const sensors = new Map(
@@ -627,7 +708,7 @@ class FengPanel extends HTMLElement {
       list([...sensors.keys()].filter((k) => k.startsWith('backup_'))),
       'primary-tone',
     )
-    return `<div class="machines">${host}${power}${router}</div><div class="split">${traffic}${backup}</div>
+    return `${this.gamePanel()}<div class="machines">${host}${power}${router}</div><div class="split">${traffic}${backup}</div>
       ${heading('运行趋势')}<div class="grid charts">${graphs.join('')}</div>`
   }
   climate(card) {
