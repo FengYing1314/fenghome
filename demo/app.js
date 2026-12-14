@@ -5,8 +5,10 @@ import { views, states } from './data.js'
 customElements.define(
   'ha-icon',
   class extends HTMLElement {
-    connectedCallback() {
-      const name = this.getAttribute('icon')
+    static observedAttributes = ['icon']
+    attributeChangedCallback(_, oldIcon, newIcon) {
+      if (newIcon === oldIcon || !newIcon) return
+      const name = newIcon
         .replace('mdi:', 'mdi-')
         .replace(/-(.)/g, (_, c) => c.toUpperCase())
       const d = mdi[name] || mdi.mdiInformationOutline
@@ -101,22 +103,20 @@ panel.hass = {
   },
   async callService(domain, service, data) {
     await new Promise((resolve) => setTimeout(resolve, 300))
-    if (
-      domain === 'button' &&
-      service === 'press' &&
-      data.entity_id === views.overview.display.button
-    ) {
-      const { sensor, button } = views.overview.display
+    if (domain === 'button' && service === 'press') {
+      const { sensor, button, wake_button } = views.overview.display
+      if (![button, wake_button].includes(data.entity_id)) throw Error('未配置该按钮')
+      const wake = data.entity_id === wake_button
       const old = panel.hass.states
       panel.hass = {
         ...panel.hass,
         states: {
           ...old,
-          [button]: { ...old[button], state: new Date().toISOString() },
+          [data.entity_id]: { ...old[data.entity_id], state: new Date().toISOString() },
           [sensor]: {
             ...old[sensor],
-            state: 'off',
-            attributes: { ...old[sensor].attributes, lit: 0 },
+            state: wake ? 'on' : 'off',
+            attributes: { ...old[sensor].attributes, lit: wake ? old[sensor].attributes.screens : 0 },
           },
         },
       }

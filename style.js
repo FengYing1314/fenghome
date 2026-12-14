@@ -516,7 +516,7 @@ button[aria-busy=true]{cursor:progress}
   .reading{padding:var(--space-3)}
   .ac-top .ctrl-main>i,.ac-fan>ha-icon{display:none}
 }
-/* 显示器独立于照明统计。开机、断电和唤醒都不在这张卡片的操作范围内。 */
+/* 显示器独立于照明统计。熄屏与唤醒均不改变主机电源状态。 */
 .display-panel{display:flex;align-items:center;gap:var(--space-4);margin-top:var(--space-4);padding:var(--space-3) var(--inset);
   background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 9%,var(--panel)),var(--panel) 60%)}
 .display-info{display:flex;align-items:center;gap:var(--space-4);flex:1;min-height:var(--hit);border-radius:var(--radius-md)}
@@ -529,28 +529,28 @@ button[aria-busy=true]{cursor:progress}
 .display-copy{min-width:0;overflow-wrap:anywhere}
 .display-copy b{font-size:var(--title)}
 .display-readout{display:block;margin-top:2px}
-.display-off{flex:none;display:flex;gap:var(--space-2);align-items:center;justify-content:center;
+.display-action{flex:none;display:flex;gap:var(--space-2);align-items:center;justify-content:center;
   min-height:var(--hit);min-width:108px;padding:0 var(--space-4);border-radius:var(--radius-md);
   background:var(--solid);color:white;font-size:var(--label);font-weight:650}
-.display-off:disabled{opacity:1;background:var(--quiet);color:var(--sub)}
-.display-off ha-icon{--mdc-icon-size:19px}
+.display-action:disabled{opacity:1;background:var(--quiet);color:var(--sub)}
+.display-action ha-icon{--mdc-icon-size:19px}
 @media(hover:hover){
   .display-info:hover b{color:var(--accent)}
-  .display-off:not(:disabled):hover{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 15%,transparent)}
+  .display-action:not(:disabled):hover{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 15%,transparent)}
 }
 @container(max-width:720px){
   .display-panel{margin-top:var(--space-2);padding:var(--space-3);gap:var(--space-2)}
   .display-hint{display:none}
   .display-info{gap:var(--space-2)}
   .display-art{width:clamp(60px,19cqw,96px)}
-  .display-off{padding:0 var(--space-3);gap:var(--space-1);min-width:80px}
+  .display-action{padding:0 var(--space-3);gap:var(--space-1);min-width:80px}
   .display-copy b{font-size:var(--body)}
   .display-readout{font-size:12px}
 }
 @container(max-width:369px){
   .display-panel{padding:var(--space-2)}
-  .display-off{min-width:64px;padding:0 var(--space-2)}
-  .display-off ha-icon{display:none}
+  .display-action{min-width:64px;padding:0 var(--space-2)}
+  .display-action ha-icon{display:none}
 }
 /* 自动化是独立侧栏面板，保留家庭面板原有的七项导航。 */
 .rule-page .wrap{max-width:1120px}

@@ -48,7 +48,7 @@ test('变温室只精简显示，服务收到完整档位', () => {
   assert.equal(command(s, 'option', '-3°C'), null)
 })
 
-test('显示器只允许按下熄屏按钮，首次使用允许按钮没有历史时间', () => {
+test('熄屏前验证读数和按钮类型，首次使用允许按钮没有历史时间', () => {
   const s = { entity_id: 'sensor.desk', state: 'on', attributes: { screens: 3, lit: 2 } }
   const b = { entity_id: 'button.blank', state: 'unknown' }
   const request = command(s, 'blank', b)
@@ -66,4 +66,36 @@ test('显示器只允许按下熄屏按钮，首次使用允许按钮没有历�
     assert.equal(command({ ...s, state }, 'blank', b), null)
   assert.equal(command(s, 'blank', { ...b, state: 'unavailable' }), null)
   assert.equal(command(s, 'blank', undefined), null)
+})
+
+test('已熄屏时只能按下独立的唤醒按钮，回报必须来自同一传感器', () => {
+  const off = { entity_id: 'sensor.desk', state: 'off', attributes: { screens: 3, lit: 0 } }
+  const blank = { entity_id: 'button.blank', state: 'unknown' }
+  const wake = { entity_id: 'button.wake', state: 'unknown' }
+  const active = displayState(off, blank, wake)
+  assert.equal(active.action, 'wake')
+  assert.equal(active.label, '唤醒')
+  const request = command(off, active.action, wake)
+  assert.equal(request.domain, 'button')
+  assert.equal(request.service, 'press')
+  assert.deepEqual(request.data, { entity_id: wake.entity_id })
+  assert.equal(request.matches(off), false)
+  assert.equal(request.matches({ ...wake, state: 'on' }), false)
+  assert.equal(request.matches({ ...off, state: 'on' }), true)
+  assert.equal(displayState({ ...off, state: 'on' }, blank, wake).action, 'blank')
+  for (const state of ['on', 'unknown', 'offline', 'unavailable'])
+    assert.equal(command({ ...off, state }, 'wake', wake), null)
+  assert.equal(command(off, 'wake', { ...wake, entity_id: 'switch.host' }), null)
+  assert.equal(command(off, 'wake', { ...wake, state: 'unavailable' }), null)
+  assert.equal(command(off, 'power'), null)
+})
+
+test('旧配置或唤醒按钮不可用时保留键鼠提示，拒绝复用熄屏按钮', () => {
+  const off = { entity_id: 'sensor.desk', state: 'off' }
+  const b = { entity_id: 'button.blank', state: 'unknown' }
+  for (const wake of [undefined, b, { entity_id: 'button.wake', state: 'unavailable' }]) {
+    const view = displayState(off, b, wake)
+    assert.equal(view.action, undefined)
+    assert.match(view.detail, /键鼠唤醒/)
+  }
 })

@@ -170,6 +170,7 @@ const graph = (title, icon, entities) => ({
 const displayControls = {
   sensor: add('sensor.desk_displays', 'on', { screens: 3, lit: 3 }),
   button: add('button.desk_blank', 'unknown'),
+  wake_button: add('button.desk_wake', 'unknown'),
 }
 export const views = {
   automations: {

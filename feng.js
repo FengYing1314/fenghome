@@ -151,9 +151,12 @@ class FengPanel extends HTMLElement {
       return this.filterRules()
     }
     if (op === 'rule-top') return this.root.querySelector('.wrap').scrollTo({ top: 0 })
-    if (op === 'blank') {
+    if (op === 'blank' || op === 'wake') {
       const screen = this.config.display
-      if (screen?.sensor === key) await this.operate(btn, this.hass.states[screen.button])
+      if (screen?.sensor !== key) return
+      const id = op === 'wake' ? screen.wake_button : screen.button
+      if (op === 'wake' && id === screen.button) return
+      await this.operate(btn, this.hass.states[id])
       return
     }
     if (op === 'choice') {
@@ -840,12 +843,16 @@ class FengPanel extends HTMLElement {
   displayPanel() {
     const screen = this.config.display
     if (!screen?.sensor || !screen.button) return ''
-    const { sensor, button, name = '电脑显示器' } = screen
-    const attr = this.bind([sensor, button], (panel) => {
+    const { sensor, button, wake_button: wakeButton, name = '电脑显示器' } = screen
+    const attr = this.bind([sensor, button, wakeButton], (panel) => {
       const reading = this.hass.states[sensor]
-      const { mode, detail, label } = displayState(reading, this.hass.states[button])
+      const { mode, detail, label, action: op } = displayState(
+        reading,
+        this.hass.states[button],
+        this.hass.states[wakeButton],
+      )
       const busy = this.busy.has(sensor)
-      const target = panel.querySelector('.display-off')
+      const target = panel.querySelector('.display-action')
       const picture = panel.querySelector('.display-art')
       const count = String(reading?.attributes?.screens ?? 0)
       if (picture.dataset.count !== count) {
@@ -854,17 +861,24 @@ class FengPanel extends HTMLElement {
       }
       panel.dataset.state = mode
       panel.querySelector('.display-readout').textContent = busy ? '正在确认显示状态' : detail
-      panel.querySelector('.display-hint').hidden = mode !== 'on'
-      target.disabled = busy || mode !== 'on'
+      const hint = panel.querySelector('.display-hint')
+      hint.hidden = busy || !op
+      hint.textContent = op === 'wake' ? '也可用鼠标或键盘唤醒' : '只熄屏，电脑继续运行'
+      target.disabled = busy || !op
       target.setAttribute('aria-busy', String(busy))
-      target.querySelector('span').textContent = busy ? '熄屏中' : label
+      target.dataset.do = op || ''
+      target.title = op === 'wake' ? '仅唤醒显示器' : op === 'blank' ? '仅熄灭显示器' : detail
+      const glyph = target.querySelector('ha-icon')
+      const next = op === 'wake' ? 'mdi:monitor' : 'mdi:monitor-off'
+      if (glyph.getAttribute('icon') !== next) glyph.setAttribute('icon', next)
+      target.querySelector('span').textContent = busy ? '处理中' : label
     })
     const body = `<span class="display-art" aria-hidden="true"></span>
       <span class="display-copy"><b>${esc(name)}</b><small role="status" class="display-readout"></small></span>`
     return `<section class="panel display-panel" ${attr}>
       ${info(sensor, body, 'display-info')}
-      <small class="display-hint">只熄屏，电脑继续运行</small>
-      ${action('blank', sensor, icon('monitor-off') + '<span></span>', 'display-off', `disabled data-label="${esc(name)}" title="仅熄灭显示器，电脑继续运行"`)}</section>`
+      <small class="display-hint"></small>
+      ${action('', sensor, icon('monitor-off') + '<span></span>', 'display-action', `disabled data-label="${esc(name)}"`)}</section>`
   }
   overview() {
     const { rooms, lights, assist, weather, camera, system, backup, batteries, climate, activity } =

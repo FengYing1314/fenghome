@@ -46,30 +46,40 @@ export function stepTarget(s, direction) {
 }
 
 // 显示状态来自传感器。按钮的状态只是上次按下时间，首次使用前可能是 unknown。
-export function displayState(sensor, button) {
+function readyButton(button) {
+  return button?.entity_id?.startsWith('button.') && button.state !== 'unavailable'
+}
+
+export function displayState(sensor, button, wakeButton) {
   const valid = sensor?.entity_id?.startsWith('sensor.') && ['on', 'off'].includes(sensor.state)
-  const ready = button?.entity_id?.startsWith('button.') && button.state !== 'unavailable'
   const { screens, lit } = sensor?.attributes || {}
   const total = Number.isInteger(screens) && screens > 0 ? screens : 0
   const count = total ? total + ' 块屏幕' : '显示器'
   if (!valid) return { mode: 'offline', detail: '桌面连接不可用', label: '离线' }
-  if (sensor.state === 'off') return { mode: 'off', detail: count + ' · 键鼠唤醒', label: '已熄屏' }
-  if (!ready) return { mode: 'offline', detail: '屏幕亮着 · 控制不可用', label: '不可用' }
+  if (sensor.state === 'off') {
+    if (readyButton(wakeButton) && wakeButton.entity_id !== button?.entity_id)
+      return { mode: 'off', detail: count + '已熄灭', label: '唤醒', action: 'wake' }
+    return { mode: 'off', detail: count + ' · 键鼠唤醒', label: '已熄屏' }
+  }
+  if (!readyButton(button)) return { mode: 'on', detail: '屏幕亮着 · 控制不可用', label: '不可用' }
   const active =
     total && Number.isInteger(lit) && lit > 0 && lit < total
       ? lit + ' / ' + total + ' 块屏幕亮着'
       : count + '亮着'
-  return { mode: 'on', detail: active, label: '熄屏' }
+  return { mode: 'on', detail: active, label: '熄屏', action: 'blank' }
 }
 
 export function command(s, field, value) {
-  if (field === 'blank') {
-    if (displayState(s, value).mode !== 'on') return null
+  if (field === 'blank' || field === 'wake') {
+    // 使用用户点下时的明确动作，状态已经改变时不反向操作。
+    const source = field === 'wake' ? 'off' : 'on'
+    const target = field === 'wake' ? 'on' : 'off'
+    if (!s?.entity_id?.startsWith('sensor.') || s.state !== source || !readyButton(value)) return null
     return {
       domain: 'button',
       service: 'press',
       data: { entity_id: value.entity_id },
-      matches: (current) => current?.entity_id === s.entity_id && current.state === 'off',
+      matches: (current) => current?.entity_id === s.entity_id && current.state === target,
     }
   }
   if (unavailable(s?.state)) return null
