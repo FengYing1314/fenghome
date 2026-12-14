@@ -1,0 +1,994 @@
+import { applyDevices, labeledDevices } from './devices.js'
+import { palettes } from './tokens.js'
+import { openPicker, confirmDevice } from './picker.js'
+import { scene, landscape } from './art.js'
+import { clamp, display, keyOf, metric, number, trend, unavailable } from './metrics.js'
+import { command, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
+import { style } from './style.js'
+
+const esc = (text) =>
+  String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+const icon = (name) =>
+  `<ha-icon aria-hidden="true" icon="mdi:${esc(name?.replace(/^mdi:/, '') || 'information-outline')}"></ha-icon>`
+const themes = {
+  auto: ['自动', 'theme-light-dark'],
+  light: ['浅色', 'white-balance-sunny'],
+  dark: ['深色', 'weather-night'],
+}
+
+const pages = {
+  overview: ['总览', 'home-variant-outline'],
+  rooms: ['房间', 'floor-plan'],
+  lights: ['灯光', 'lightbulb-group-outline'],
+  camera: ['厨房', 'cctv'],
+  environment: ['环境', 'chart-line'],
+  batteries: ['电池', 'battery-medium'],
+  ops: ['运维', 'server-network'],
+}
+const action = (type, id, html, cls = '', attrs = '') =>
+  `<button type="button" class="${cls}" data-do="${type}" data-key="${esc(id)}" ${attrs}>${html}</button>`
+const go = (to, label, cls = '', attrs = '') => action('go', to, label, cls, attrs)
+const info = (id, label, cls = '', attrs = '') => action('info', id, label, cls, attrs)
+const heading = (name, extra = '') => `<div class="heading"><h2>${esc(name)}</h2>${extra}</div>`
+const title = (name, glyph, extra = '') =>
+  `<div class="row title"><h2>${icon(glyph)}${esc(name)}</h2>${extra}</div>`
+const box = (head, body, cls = '') => `<section class="panel ${cls}">${head}${body}</section>`
+const initialized = () => document.visibilityState !== 'hidden'
+
+// 元素只在换页或修改配置时重建。HA 推送、时钟和历史数据更新都保留原生子卡片。
+class FengPanel extends HTMLElement {
+  constructor() {
+    super()
+    this.root = this.attachShadow({ mode: 'open' })
+    this.root.addEventListener('click', (event) => this.handleClick(event))
+    this.onRoomRoute = () => {
+      cancelAnimationFrame(this.roomFrame)
+      this.roomFrame = requestAnimationFrame(() => this.locateRoom())
+    }
+    this.refresh = () => {
+      if (initialized()) {
+        this.readAppearance()
+        this.sync(true)
+      }
+    }
+    this.busy = new Set()
+  }
+  setConfig(config) {
+    if (!Object.hasOwn(pages, config.path)) throw Error('未知面板')
+    this.base = config
+    if (this.hass) this.prepare()
+  }
+  prepare() {
+    const base = this.base,
+      connection = this.hass.connection
+    const apply = (extra, warning) => {
+      if (this.base !== base || this.hass.connection !== connection) return
+      const entries = [...(Array.isArray(base.catalog) ? base.catalog : []), ...extra]
+      const { page, issues } = applyDevices(base, entries, this.hass.states)
+      if (warning) issues.push(warning)
+      this.issues = issues
+      this.showPage(page)
+    }
+    if (!base.deviceLabels || !this.hass.connection) return apply([])
+    this.root.innerHTML =
+      '<style>' + style + '</style><main><div class="wrap" role="status">正在读取设备…</div></main>'
+    this.effects = null
+    labeledDevices(this.hass, base.deviceLabels).then(
+      (list) => apply(list),
+      () => apply([], '无法读取设备标签，已显示原有配置'),
+    )
+  }
+  showPage(config) {
+    this.config = config
+    this.lamps = new Set(config.lampIds || [])
+    this.meters = config.powerMeters || {}
+    this.metricPrefix = config.metricPrefix || 'sensor.host_'
+    if (this.hass) this.render()
+  }
+  set hass(value) {
+    const first = !this._hass || this._hass.connection !== value.connection
+    this._hass = value
+    if (!this.base) return
+    if (first) this.prepare()
+    else if (initialized()) this.sync(false)
+  }
+  get hass() {
+    return this._hass
+  }
+  getCardSize() {
+    return 14
+  }
+  connectedCallback() {
+    document.addEventListener('visibilitychange', this.refresh)
+    window.addEventListener('storage', this.refresh)
+    window.addEventListener('popstate', this.onRoomRoute)
+    window.addEventListener('location-changed', this.onRoomRoute)
+    if (this.config?.path === 'rooms') this.onRoomRoute()
+    this.clock = setInterval(this.refresh, 30000)
+    if (this.config && this.hass) this.refresh()
+  }
+  disconnectedCallback() {
+    document.removeEventListener('visibilitychange', this.refresh)
+    window.removeEventListener('storage', this.refresh)
+    window.removeEventListener('popstate', this.onRoomRoute)
+    window.removeEventListener('location-changed', this.onRoomRoute)
+    cancelAnimationFrame(this.roomFrame)
+    this.root.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close())
+    clearInterval(this.clock)
+    clearTimeout(this.hideMessage)
+  }
+  fire(name, detail) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }))
+  }
+  notice(message) {
+    const target =
+      this.root.querySelector('dialog[open] .notice') || this.root.querySelector('main > .notice')
+    if (!target) return
+    target.textContent = message
+    clearTimeout(this.hideMessage)
+    this.hideMessage = setTimeout(() => (target.textContent = ''), 3600)
+  }
+  async handleClick(event) {
+    const btn = event.composedPath().find((x) => x.dataset?.do && x.getRootNode() === this.root)
+    if (!btn) {
+      if (event.target instanceof HTMLDialogElement) event.target.close()
+      return
+    }
+    const { do: op, key } = btn.dataset
+    if (op === 'choice') {
+      return openPicker(btn, this.hass.states[key], (value) => this.operate(btn, value))
+    }
+    if (op === 'fridge') return this.root.querySelector('.fridge-dialog').showModal()
+    if (op === 'close' || op === 'info' || op === 'go') btn.closest('dialog')?.close()
+    if (op === 'go') {
+      if (
+        this.config.preview &&
+        this.dispatchEvent(new CustomEvent('preview-go', { detail: key, cancelable: true })) ===
+          false
+      )
+        return
+      const url = key.startsWith('/') ? key : (this.config.dashboard || '/home-rooms') + '/' + key
+      if (url === location.pathname + location.search) return
+      history.pushState(null, '', url)
+      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }))
+    } else if (op === 'voice') {
+      this.notice(key)
+    } else if (op === 'info') {
+      this.fire('hass-more-info', { entityId: key })
+    } else if (op === 'details') {
+      const card = btn.closest('.machine')
+      const expanded = card.classList.toggle('expanded')
+      btn.setAttribute('aria-expanded', String(expanded))
+      btn.querySelector('span').textContent = expanded ? '收起' : '详情'
+    } else if (op === 'theme') {
+      this.root.querySelector('.appearance').showModal()
+    } else if (op === 'mode' || op === 'palette') {
+      if (op === 'mode') this.theme = key
+      else this.palette = key
+      try {
+        localStorage.setItem('feng-home-' + op, key)
+      } catch {}
+      this.sync(true)
+    } else if (op === 'power' || op === 'warmer' || op === 'cooler') {
+      await this.operate(btn)
+    }
+  }
+  powerReading(id) {
+    const meter = this.meters?.[id]
+    if (!meter || unavailable(this.raw(meter))) return ''
+    return this.fmt(meter)
+  }
+  async operate(btn, value) {
+    const { key, do: op, label, guard } = btn.dataset
+    if (this.busy.has(key) || btn.disabled) return
+    const read = () => this.hass.states[key]
+    const request = command(read(), btn.dataset.field || op, value)
+    if (!request) return this.sync(true)
+    const { domain, service, data, matches } = request
+    const guardOff = guard && service === 'turn_off'
+    const guardChoice = value === 'OFF' || (guard === 'record' && btn.dataset.field === 'option')
+    if (guardOff || guardChoice) {
+      const watts = this.powerReading(key)
+      const prompt = guardOff
+        ? '关闭' + label + '？'
+        : '将' + label + '改为「' + optionLabel(value) + '」？'
+      const detail =
+        guard === 'socket'
+          ? (watts ? '当前功率 ' + watts + '。' : '') + '连接的设备将断电。'
+          : guard === 'camera'
+            ? '实时画面和侦测将中断。'
+            : guard === 'storage'
+              ? '摄像机将停止本地存储。'
+              : guard === 'automation'
+                ? '这条自动化将暂停运行。'
+                : '请确认设备设置。'
+      const original = read().state
+      const accepted = await confirmDevice(btn, prompt, detail, guardOff ? '确认关闭' : '确认更改')
+      if (!accepted) return
+      if (read()?.state !== original || !command(read(), btn.dataset.field || op, value)) {
+        return this.notice('设备状态已变化，请重新选择')
+      }
+    }
+    this.busy.add(key)
+    this.sync(true)
+    try {
+      await this.hass.callService(domain, service, data)
+      for (let i = 0; i < 24 && !(read() && matches(read())); i++)
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      if (!read() || !matches(read())) this.notice(label + '尚未确认，请检查设备状态')
+    } catch {
+      this.notice(label + '操作失败，请检查设备连接')
+    } finally {
+      this.busy.delete(key)
+      this.sync(true)
+    }
+  }
+  power(id, name, guard = '') {
+    const attr = this.bind(id, (el) => {
+      const state = this.raw(id)
+      const ready =
+        !unavailable(state) && (id.startsWith('climate.') || ['on', 'off'].includes(state))
+      el.setAttribute('aria-checked', String(ready && state !== 'off'))
+      el.setAttribute('aria-busy', String(this.busy.has(id)))
+      el.disabled = this.busy.has(id) || !ready
+    })
+    return action(
+      'power',
+      id,
+      '<i></i>',
+      'toggle',
+      `role="switch" aria-label="${esc(name)}开关" data-label="${esc(name)}" data-guard="${esc(guard)}" ${attr}`,
+    )
+  }
+  choice(id, name, field, guard = '') {
+    const attr = this.bind(id, (el) => {
+      const s = this.hass.states[id],
+        options = optionsFor(s, field),
+        active = valueFor(s, field)
+      const current = options.includes(active) ? optionLabel(active) : this.fmt(id)
+      el.disabled =
+        this.busy.has(id) ||
+        unavailable(s?.state) ||
+        !options.some((v) => field !== 'mode' || v !== 'off') ||
+        (field === 'fan' && s.state === 'off')
+      el.querySelector('span').textContent =
+        field === 'option' && this.busy.has(id)
+          ? '等待确认'
+          : field === 'mode' && active === 'off'
+            ? '选模式'
+            : current
+      el.setAttribute('aria-label', name + ' · ' + current)
+    })
+    return action(
+      'choice',
+      id,
+      '<span></span>' + icon('chevron-down'),
+      'choice',
+      `aria-haspopup="dialog" aria-expanded="false" data-field="${field}" data-label="${esc(name)}" data-guard="${esc(guard)}" ${attr}`,
+    )
+  }
+  locateRoom() {
+    if (this.config?.path !== 'rooms') return
+    const index = new URLSearchParams(location.search).get('room')
+    const panels = this.root.querySelectorAll('[data-room]')
+    for (const panel of panels) {
+      const current = index === panel.dataset.room
+      panel.classList.toggle('selected-room', current)
+      if (current) panel.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }
+  raw(id) {
+    return this.hass.states[id]?.state
+  }
+  fmt(id) {
+    const s = this.hass.states[id]
+    if (s?.state === 'unavailable') return '离线'
+    if (unavailable(s?.state)) return '暂无数据'
+    try {
+      return this.hass.formatEntityState(s)
+    } catch {
+      return s.state
+    }
+  }
+  bind(ids, update) {
+    const i = this.effects.push({ ids: [ids].flat().filter(Boolean), update }) - 1
+    return 'data-bind="' + i + '"'
+  }
+  text(ids, read, cls = '') {
+    const bind = this.bind(ids, (el) => {
+      const value = String(read())
+      if (el.textContent !== value) el.textContent = value
+    })
+    return `<span class="${cls}" ${bind}></span>`
+  }
+  value(id) {
+    return (
+      this.text(id, () => metric(this.hass, id, this.metricPrefix)[0], 'value') +
+      this.text(id, () => metric(this.hass, id, this.metricPrefix)[1], 'unit')
+    )
+  }
+  native(card) {
+    return `<div class="native" data-native="${this.nativeConfigs.push(card) - 1}"></div>`
+  }
+  async attachCards() {
+    const batch = this.nativeConfigs
+    if (!batch.length) return
+    let helpers
+    try {
+      helpers = await window.loadCardHelpers()
+    } catch {}
+    if (batch !== this.nativeConfigs) return
+    for (const host of this.root.querySelectorAll('[data-native]')) {
+      const spec = batch[Number(host.dataset.native)]
+      try {
+        const card = helpers.createCardElement(spec)
+        card.hass = this.hass
+        host.append(card)
+        this.childrenHA.push(card)
+      } catch {
+        host.textContent = '此卡片加载失败，请刷新页面'
+      }
+    }
+  }
+  sync(force) {
+    if (!this.effects || !this.isConnected) return
+    const clock = new Date(),
+      hour = clock.getHours()
+    const night =
+      this.theme === 'dark' ||
+      (this.theme === 'auto' && (this.hass.themes?.darkMode || hour >= 20 || hour < 6))
+    this.toggleAttribute('dark', !!night)
+    if (this.dataset.color !== this.palette) this.dataset.color = this.palette
+    const prev = this.lastStates
+    for (const effect of this.effects) {
+      if (force || !prev || effect.ids.some((id) => prev[id] !== this.hass.states[id]))
+        effect.update(effect.el)
+    }
+    this.lastStates = this.hass.states
+    for (const child of this.childrenHA) child.hass = this.hass
+    if (this.plot && initialized()) this.drawTrend()
+  }
+  async drawTrend() {
+    const chart = this.plot
+    if (Date.now() - chart.updated < 60000) return
+    chart.updated = Date.now()
+    const end = Date.now() / 1000
+    try {
+      const result = await this.hass.callWS({
+        type: 'history/history_during_period',
+        start_time: new Date((end - 3600) * 1000).toISOString(),
+        entity_ids: chart.ids,
+        minimal_response: true,
+        no_attributes: true,
+      })
+      if (this.plot !== chart) return
+      const lines = trend(
+        chart.ids.map((id) => result[id] || []),
+        end,
+      )
+      chart.el
+        .querySelectorAll('path')
+        .forEach((path, i) => path.setAttribute('d', lines?.[i] || ''))
+      chart.el.querySelector('small').textContent = lines ? '过去 1 小时' : '等待采样'
+    } catch {
+      chart.el.querySelector('small').textContent = '历史暂不可用'
+    }
+  }
+  readAppearance() {
+    try {
+      const mode = localStorage.getItem('feng-home-mode')
+      const palette = localStorage.getItem('feng-home-palette')
+      this.theme = Object.hasOwn(themes, mode) ? mode : 'auto'
+      this.palette = Object.hasOwn(palettes, palette) ? palette : 'blue'
+    } catch {
+      this.theme ??= 'auto'
+      this.palette ??= 'blue'
+    }
+  }
+  appearance() {
+    const choices = (op, options) =>
+      Object.entries(options)
+        .map(([key, [name, glyph]]) => {
+          const visual = op === 'mode' ? icon(glyph) : `<i data-color="${key}"></i>`
+          const attr = this.bind([], (el) =>
+            el.setAttribute(
+              'aria-pressed',
+              String(key === (op === 'mode' ? this.theme : this.palette)),
+            ),
+          )
+          return action(op, key, visual + esc(name), 'sample', attr)
+        })
+        .join('')
+    return `<dialog class="appearance" aria-label="外观">
+      <div class="row"><h2>外观</h2>${action('close', '', icon('close'), 'dismiss', 'aria-label="关闭外观"')}</div>
+      <small>明暗模式</small><div class="samples">${choices('mode', themes)}</div>
+      <small>强调色</small><div class="samples colors">${choices('palette', palettes)}</div>
+      <div class="row foot"><small>仅保存在当前浏览器</small>${action('close', '', '完成', 'done')}</div>
+    </dialog>`
+  }
+  render() {
+    this.root.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close())
+    this.effects = []
+    this.nativeConfigs = []
+    this.childrenHA = []
+    this.plot = null
+    this.readAppearance()
+    const { path } = this.config
+    const warnings = this.issues?.length
+      ? `<details class="device-warning"><summary>设备配置提示 · ${this.issues.length}</summary>
+      ${this.issues.map((note) => `<p>${esc(note)}</p>`).join('')}</details>`
+      : ''
+    const body = warnings + this[path]()
+    const fridgeDialog =
+      this.config.fridge && ['rooms', 'overview'].includes(path)
+        ? `<dialog class="fridge-dialog" aria-label="海尔冰箱">${this.refrigerator('dialog')}<div class="notice" role="status"></div></dialog>`
+        : ''
+    const theme = this.bind([], (el) => {
+      const [label, glyph] = themes[this.theme]
+      if (el.dataset.mode !== this.theme) {
+        el.dataset.mode = this.theme
+        el.innerHTML = icon(glyph) + '<span>外观</span>'
+      }
+      el.setAttribute('aria-label', '外观 · ' + label + ' · ' + palettes[this.palette][0])
+    })
+    const nav = Object.keys(pages)
+      .map((k) =>
+        go(k, icon(pages[k][1]) + pages[k][0], '', path === k ? 'aria-current="page"' : ''),
+      )
+      .join('')
+    this.root.innerHTML = `<style>${style}</style><main><div class="wrap">
+      <header><div class="brand">${go('overview', icon('home-heart'), 'logo', 'aria-label="返回首页"')}
+        <h1>${path === 'overview' ? '我的家' : pages[path][0]}</h1></div>
+        <div class="tools">${path === 'ops' ? this.freshness() : ''}${action('theme', '', '', 'theme', theme + ' aria-haspopup="dialog"')}
+        ${go('/config/dashboard', icon('cog-outline'), 'settings', 'aria-label="设置"')}</div></header>
+      ${body}</div>${this.appearance()}${fridgeDialog}<nav aria-label="常用页面">${nav}</nav><div class="notice" role="status"></div></main>`
+    this.root.querySelectorAll('[data-bind]').forEach((el) => {
+      this.effects[+el.dataset.bind].el = el
+    })
+    if (this.plot) this.plot.el = this.root.querySelector('.plot')
+    this.sync(true)
+    this.attachCards()
+    if (path === 'rooms') this.onRoomRoute()
+  }
+  freshness() {
+    const id = this.metricPrefix + 'telemetry'
+    return `<div class="fresh" ${this.bind(id, (el) => {
+      const t = number(this.raw(id)),
+        seconds = t === null ? Infinity : Math.max(0, Date.now() / 1000 - t)
+      el.classList.toggle('late', seconds > 180)
+      el.textContent = !t
+        ? '等待采集'
+        : seconds > 180
+          ? '数据已过期'
+          : seconds < 60
+            ? '刚刚更新'
+            : Math.floor(seconds / 60) + ' 分钟前'
+    })}></div>`
+  }
+
+  ops() {
+    const all = this.config.groups.flatMap((group) => group.items)
+    const sensors = new Map(
+      all.filter((c) => c.entity).map((c) => [keyOf(c.entity, this.metricPrefix), c.entity]),
+    )
+    const id = (key) => sensors.get(key)
+
+    const item = (key) => {
+      const [glyph, label] = display[key],
+        entity = id(key)
+      const binding = this.bind(entity, (el) => {
+        const v = this.raw(entity)
+        el.classList.toggle('unready', unavailable(v))
+        el.classList.toggle('problem', ['online', 'control', 'v6'].includes(key) && number(v) === 0)
+      })
+      return info(
+        entity,
+        `<span class="metric-key">${icon(glyph)}${label}</span>
+        <strong>${this.value(entity)}</strong>`,
+        'metric',
+        binding,
+      )
+    }
+    const list = (keys) => '<div class="metrics">' + keys.map(item).join('') + '</div>'
+    const primary = (k, caption) =>
+      info(id(k), `<small>${caption}</small><strong>${this.value(id(k))}</strong>`, 'primary')
+    const meter = (key, label) => {
+      const entity = id(key)
+      return info(
+        entity,
+        `<div class="row"><span>${label}</span><b>${this.value(entity)}</b></div>
+        <div class="bar"><i ${this.bind(entity, (el) => (el.style.width = clamp(number(this.raw(entity)) || 0) + '%'))}></i></div>`,
+        'meter',
+      )
+    }
+    const ring = info(
+      id('ram'),
+      `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/>
+      <circle cx="50" cy="50" r="43" pathLength="100" ${this.bind(id('ram'), (el) => el.setAttribute('stroke-dasharray', clamp(number(this.raw(id('ram'))) || 0) + ' 100'))}/></svg>
+      <span><b>${this.value(id('ram'))}</b><small>内存</small></span>`,
+      'ring',
+    )
+    const battery = info(
+      id('battery'),
+      `<div class="cell" ${this.bind(id('battery'), (el) => {
+        const level = number(this.raw(id('battery')))
+        el.style.setProperty('--level', clamp(level || 0) + '%')
+        el.classList.toggle('low', level != null && level < 20)
+      })}><i></i></div>`,
+      'charge',
+      'aria-label="查看电量历史"',
+    )
+    this.plot = { ids: [id('down'), id('upload')], updated: 0 }
+    const network = `<div class="traffic">${primary('down', '↓ 下载')}${primary('upload', '↑ 上传')}</div>
+      <div class="plot"><svg viewBox="0 0 300 54" preserveAspectRatio="none" aria-hidden="true"><path/><path/></svg><small>过去 1 小时</small></div>`
+    const details = (label) =>
+      action(
+        'details',
+        label,
+        '<span>详情</span>' + icon('chevron-down'),
+        'details',
+        'aria-expanded="false" aria-label="' + esc(label) + '详细指标"',
+      )
+    const host = box(
+      title(this.config.hostName || '主机', 'cellphone', details('主机')),
+      `<div class="showcase"><div>${primary('cpu', 'CPU 温度')}<small>${esc(this.config.hostDescription || '')}</small></div>${ring}</div>` +
+        list(['disk', 'wifi', 'load', 'uptime', 'containers', 'control']),
+      'machine primary-tone',
+    )
+    const power = box(
+      title('供电与电池', 'lightning-bolt-outline', details('电池')),
+      `<div class="showcase"><div>${primary('battery', '当前电量')}
+      <small>${this.text(id('current'), () => {
+        let n = number(this.raw(id('current')))
+        return n == null ? '电流未知' : n > 0 ? '电池充电中' : n < 0 ? '电池放电中' : '净电流为零'
+      })}</small></div>${battery}</div>` +
+        list(['temp', 'online', 'voltage', 'current', 'usb', 'limit']),
+      'machine gold',
+    )
+    const router = box(
+      title('软路由', 'router-wireless', details('网络')),
+      `<div class="showcase network">${network}</div>` +
+        list(['router_temp', 'router_ram', 'router_load', 'router_up', 'leases', 'v6']),
+      'machine sky',
+    )
+
+    const graphs = this.config.groups
+      .filter((g) => g.items.some((c) => c.type === 'history-graph'))
+      .map((g) =>
+        box(
+          title(g.title === '今日流量与延迟' ? '网络延迟 · 6 小时' : g.title, g.icon),
+          this.native(g.items.find((c) => c.type === 'history-graph')),
+        ),
+      )
+    const traffic = box(
+      title('今日流量与延迟', 'wan'),
+      '<div class="totals">' +
+        ['daily_rx', 'daily_tx', 'gateway_ms', 'internet_ms']
+          .map((k) => primary(k, display[k][1]))
+          .join('') +
+        '</div>' +
+        meter('router_ram', '软路由内存'),
+      'sky',
+    )
+    const backup = box(
+      title('加密备份', 'shield-check-outline', go('/config/backup', '管理备份', 'link')),
+      list([...sensors.keys()].filter((k) => k.startsWith('backup_'))),
+      'primary-tone',
+    )
+    return `<div class="machines">${host}${power}${router}</div><div class="split">${traffic}${backup}</div>
+      ${heading('运行趋势')}<div class="grid charts">${graphs.join('')}</div>`
+  }
+  climate(card) {
+    const { entity: id, name } = card
+    const tag = this.bind(id, (el) => {
+      const state = this.raw(id)
+      el.classList.toggle('hot', state === 'heat')
+      el.classList.toggle('cool', ['cool', 'dry', 'fan_only', 'auto'].includes(state))
+      el.classList.toggle('unready', unavailable(state))
+      el.querySelector('.ac-tools').hidden = unavailable(state) || state === 'off'
+      el.querySelector('.ac-adjust').hidden =
+        !['cool', 'heat', 'heat_cool'].includes(state) ||
+        number(this.hass.states[id]?.attributes.temperature) == null
+    })
+    const detail = this.text(id, () => {
+      if (this.busy.has(id)) return '等待确认'
+      if (unavailable(this.raw(id))) return this.fmt(id)
+      const a = this.hass.states[id].attributes
+      if (this.raw(id) === 'off')
+        return a.temperature == null ? '已关闭' : '已关 · 设定 ' + a.temperature + '°C'
+      return a.current_temperature == null
+        ? this.fmt(id)
+        : '空调测温 ' + a.current_temperature + '°C'
+    })
+    const step = (dir, glyph, label) =>
+      action(
+        dir,
+        id,
+        icon(glyph),
+        'ac-step',
+        `aria-label="${esc(name + label)}" data-label="${esc(name)}" ${this.bind(id, (el) => {
+          el.disabled =
+            this.busy.has(id) || stepTarget(this.hass.states[id], dir === 'warmer' ? 1 : -1) == null
+        })}`,
+      )
+    const temp = this.text(id, () => (this.hass.states[id]?.attributes.temperature ?? '—') + '°C')
+    return `<div class="ctrl climate" ${tag}><div class="ac-top">
+      ${info(id, `<i>${icon(card.icon || 'air-conditioner')}</i><div><b>${esc(name)}</b><small>${detail}</small></div>`, 'ctrl-main')}
+      ${this.choice(id, name + '模式', 'mode')}${this.power(id, name)}
+      </div><div class="ac-tools">
+      <div class="ac-adjust">${step('cooler', 'minus', '降低设定温度')}<b>${temp}</b>${step('warmer', 'plus', '提高设定温度')}</div>
+      <div class="ac-fan">${icon('fan')}${this.choice(id, name + '风速', 'fan')}</div></div></div>`
+  }
+  control(card) {
+    const id = card.entity,
+      name = card.name || card.primary
+    const domain = id.split('.')[0]
+    if (domain === 'climate') return this.climate(card)
+    const light = this.lamps.has(id)
+    const pick = domain === 'select'
+    const toggle = ['switch', 'light', 'automation'].includes(domain)
+    const guard =
+      domain === 'automation' ? 'automation' : card.guard || (this.meters[id] ? 'socket' : '')
+    const detail = this.text([id, this.meters[id]], () => {
+      if (this.busy.has(id)) return '等待确认'
+      if (pick && !unavailable(this.raw(id))) return ''
+      const watts = this.powerReading(id)
+      if (watts && this.raw(id) === 'on') return watts
+      if (domain === 'event' && !unavailable(this.raw(id))) {
+        const time = new Date(this.raw(id))
+        if (Number.isFinite(+time))
+          return new Intl.DateTimeFormat('zh-CN', {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+            timeZone: this.hass.config?.time_zone,
+          }).format(time)
+      }
+      return this.fmt(id)
+    })
+    const mark = this.bind(id, (el) => {
+      const state = this.raw(id)
+      el.classList.toggle('lit', state === 'on' && light)
+      el.classList.toggle('unready', unavailable(state))
+    })
+    const input = pick
+      ? this.choice(id, name, 'option', guard)
+      : toggle
+        ? this.power(id, name, guard)
+        : ''
+    const glyph = card.icon === 'mdi:pendant-light' ? 'ceiling-light-outline' : card.icon
+    return `<div class="ctrl ${light ? 'lamp' : ''} ${pick ? 'picker' : ''}" ${mark}>
+      ${info(id, `<i>${icon(glyph)}</i><div><b>${esc(name)}</b><small>${detail}</small></div>`, 'ctrl-main')}${input}</div>`
+  }
+  section(group) {
+    const blocks = []
+    let controls = []
+    function flush() {
+      if (controls.length) blocks.push('<div class="controls">' + controls.join('') + '</div>')
+      controls = []
+    }
+    for (const item of group.items) {
+      if (item.type === 'tile') controls.push(this.control(item))
+      else {
+        flush()
+        blocks.push(this.native(item))
+      }
+    }
+    flush()
+    return box(title(group.title, group.icon), blocks.join(''))
+  }
+  measure(id, unit) {
+    return this.text(id, () => {
+      const n = number(this.raw(id))
+      return n == null ? this.fmt(id) : n + unit
+    })
+  }
+  roomHeader(room, expand) {
+    const label = room.title
+    const history = (id, label, unit) =>
+      info(
+        id,
+        this.measure(id, unit) + icon('chart-line'),
+        'room-stat',
+        `aria-label="${esc(room.title + label)}记录" title="查看${label}记录"`,
+      )
+    const voice =
+      expand && room.voiceHint
+        ? `<button class="voice" type="button" data-do="voice" data-key="${esc(room.voiceHint)}" title="${esc(room.voiceHint)}">${icon('microphone-outline')}天猫精灵</button>`
+        : ''
+    const header = expand
+      ? `<div class="room-body"><b>${esc(label)}</b>${voice}
+      <div class="room-stats">${history(room.temp, '温度', '°C')}${history(room.humidity, '湿度', '%')}</div></div>
+      <div class="art">${scene(label)}</div>`
+      : `<div class="room-body"><b>${esc(label)} ${icon('chevron-right')}</b>
+      <strong>${this.measure(room.temp, '°C')}</strong><small>${icon('water-outline')}${this.measure(room.humidity, '%')}</small></div>
+      <div class="art">${scene(label)}</div>`
+    const attr = this.bind(room.lamps, (el) => {
+      const lit = room.lamps.some((id) => this.raw(id) === 'on')
+      if (lit !== el.classList.contains('lit')) {
+        el.classList.toggle('lit', lit)
+        el.querySelector('.art').innerHTML = scene(label, lit)
+      }
+    })
+    const cls = 'room room-' + room.index
+    return expand
+      ? `<div class="${cls}" ${attr}>${header}</div>`
+      : go('rooms?room=' + room.index, header, cls, attr)
+  }
+
+  refrigerator(layout = 'full') {
+    const f = this.config.fridge
+    if (!f) return ''
+    const full = layout === 'full' || layout === 'dialog'
+    const zones = f.zones
+      .map(({ name, temperature, target }) => {
+        const reading = this.text(temperature, () => {
+          const n = number(this.raw(temperature))
+          return n == null ? this.fmt(temperature) : n + '°C'
+        })
+        let setting = ''
+        if (full) {
+          setting = target.startsWith('select.')
+            ? '<div class="setpoint">设定' +
+              this.choice(target, name + '室档位', 'option') +
+              '</div>'
+            : info(
+                target,
+                this.text(target, () => {
+                  const value = this.raw(target)
+                  return unavailable(value)
+                    ? this.fmt(target)
+                    : '设定 ' + optionLabel(value).replace(/^\+/, '')
+                }),
+                'setpoint',
+              )
+        }
+        return `<div>${info(temperature, esc(name) + '<strong>' + reading + '</strong>', 'zone-temp')}${setting}</div>`
+      })
+      .join('')
+    const modes = full
+      ? '<div class="cold-modes">' +
+        f.modes
+          .map(({ name, entity }) => {
+            const writable = entity.startsWith('switch.')
+            const current = this.text(entity, () =>
+              this.busy.has(entity) ? '等待确认' : this.fmt(entity),
+            )
+            return `<div class="mode" ${this.bind(entity, (el) => el.classList.toggle('active', this.raw(entity) === 'on'))}>
+       ${info(entity, esc(name) + current)}${writable ? this.power(entity, name + '模式') : ''}</div>`
+          })
+          .join('') +
+        '</div>'
+      : ''
+    const link =
+      layout === 'dialog'
+        ? action('close', '', icon('close'), 'dismiss', 'aria-label="关闭冰箱面板"')
+        : !full
+          ? action(
+              'fridge',
+              '',
+              '调节' + icon('chevron-right'),
+              'link',
+              'aria-label="调节冰箱" aria-haspopup="dialog"',
+            )
+          : this.hass.user?.is_admin && f.device
+            ? go('/config/devices/device/' + f.device, '设备详情' + icon('chevron-right'), 'link')
+            : ''
+    return box(
+      title('海尔冰箱', 'fridge-outline', link),
+      '<div class="zones">' +
+        zones +
+        '</div>' +
+        modes +
+        (layout === 'dialog'
+          ? go('camera', '进入厨房' + icon('chevron-right'), 'link kitchen-link')
+          : ''),
+      'fridge fridge-' + (full ? 'full' : layout),
+    )
+  }
+  overview() {
+    const { rooms, lights, assist, weather, camera, system, backup, batteries, climate, activity } =
+      this.config
+    const lightIds = lights.map((c) => c.entity)
+    const summary = this.text(lightIds, () => {
+      const n = lightIds.filter((id) => this.raw(id) === 'on').length
+      const lost = lightIds.filter((id) => unavailable(this.raw(id))).length
+      return lost ? n + ' 盏亮 · ' + lost + ' 盏未连接' : n ? n + ' 盏灯亮着' : '全部已关'
+    })
+    const now = () => new Date()
+    const greet = this.text([], () => {
+      const h = now().getHours()
+      return (
+        (h < 6 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '午安' : h < 18 ? '下午好' : '晚上好') +
+        (this.config.greetingName ? '，' + this.config.greetingName : '')
+      )
+    })
+    const date = this.text([], () =>
+      now().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }),
+    )
+    const forecast = this.text(weather, () => {
+      const a = this.hass.states[weather]?.attributes
+      return (
+        this.fmt(weather) +
+        (a?.temperature != null ? '  ' + a.temperature + (a.temperature_unit || '°') : '')
+      )
+    })
+    const hero = `<div class="hero">${landscape()}<div class="hero-copy">
+      <div class="date">${date}</div><div class="greeting">${greet}</div>
+      ${info(weather, icon('weather-partly-cloudy') + forecast, 'weather')}
+      <div class="assistant">${this.native({ type: 'button', name: '家庭助手', show_icon: false, tap_action: assist })}</div>
+    </div></div>`
+    const quick = (to, label, detail) =>
+      go(
+        to,
+        `<i>${icon(pages[to][1])}</i><span><b>${label}</b><small>${detail}</small></span>`,
+        'quick ' + to,
+      )
+    const status = this.text(
+      batteries.map((c) => c.entity),
+      () => {
+        const list = batteries.map((c) => number(this.raw(c.entity))).filter((v) => v != null)
+        return list.length ? '最低 ' + Math.min(...list) + '%' : '暂无读数'
+      },
+    )
+    const link = (to, label = '全部') => go(to, label + icon('chevron-right'), 'link')
+    const shortcuts =
+      quick('lights', '灯光', summary) +
+      quick(
+        'camera',
+        '厨房画面',
+        this.text(camera, () => this.fmt(camera)),
+      ) +
+      quick('environment', '环境', rooms.length + ' 个房间') +
+      quick('batteries', '电池', status) +
+      quick(
+        'ops',
+        '运维',
+        this.text(
+          this.metricPrefix + 'down',
+          () => '↓ ' + metric(this.hass, this.metricPrefix + 'down', this.metricPrefix).join(' '),
+        ),
+      )
+    const devices = (name, glyph, cards, path) =>
+      box(
+        title(name, glyph, path ? link(path) : ''),
+        '<div class="controls">' + cards.map((c) => this.control(c)).join('') + '</div>',
+      )
+    const backupCard = { name: '最近备份', entity: backup, icon: 'backup-restore' }
+    return `${hero}<div class="shortcuts">${shortcuts}</div>
+      ${heading('房间', link('rooms', '查看全部'))}
+      <div class="grid room-grid">${rooms.map((r) => this.roomHeader(r, false)).join('')}</div>
+      ${this.refrigerator('compact')}
+      ${heading('常用控制')}
+      <div class="split">
+        ${devices('灯光', 'lightbulb-group-outline', lights, 'lights')}
+        ${devices('空调', 'air-conditioner', climate, 'rooms')}
+        ${devices('门窗与活动', 'door', activity)}
+        ${devices('主机与备份', 'server-network', [...system.map((c) => ({ ...c, name: c.primary })), backupCard], 'ops')}
+      </div>`
+  }
+  rooms() {
+    // 设备较多的房间排在一起。只依据静态配置分组，跳转和实时读数都不改变排位。
+    const fridge = this.config.fridge
+    const rooms = this.config.rooms.map((r) => {
+      const kitchen = fridge?.room === r.index
+      const large = kitchen || r.controls.length > 2
+      const devices = r.controls.map((c) => this.control(c)).join('')
+      const content =
+        this.roomHeader(r, true) +
+        `<div class="room-devices"><div class="controls">${devices}</div>${kitchen ? this.refrigerator('room') : ''}</div>`
+      const cls = `panel room-panel ${large ? 'large' : 'small'} ${kitchen ? 'kitchen' : ''}`
+      return {
+        large,
+        html: `<section class="${cls}" data-room="${esc(r.index)}" aria-label="${esc(r.title)}">${content}</section>`,
+      }
+    })
+    return (
+      '<div class="room-list">' +
+      rooms
+        .sort((a, b) => Number(b.large) - Number(a.large))
+        .map((r) => r.html)
+        .join('') +
+      '</div>'
+    )
+  }
+  lights() {
+    const ids = this.config.lampIds
+    const cards = this.config.groups.flatMap((g) => g.items)
+    const fixtures = cards.filter((c) => this.lamps.has(c.entity))
+    const linked = cards.filter((c) => !this.lamps.has(c.entity))
+    const status = this.text(ids, () => {
+      const missing = ids.filter((id) => unavailable(this.raw(id))).length
+      const on = ids.filter((id) => this.raw(id) === 'on').length
+      return on + ' / ' + ids.length + ' 盏亮着' + (missing ? ' · ' + missing + ' 盏状态未知' : '')
+    })
+    return (
+      box(
+        title('灯具', 'lightbulb-group-outline', status),
+        `<div class="lighting">${fixtures.map((c) => this.control(c)).join('')}</div>`,
+      ) +
+      (linked.length
+        ? `<div class="linked">${this.section({ title: '感应与自动化', icon: 'motion-sensor', items: linked })}</div>`
+        : '')
+    )
+  }
+  batteries() {
+    const rows = this.config.batteries
+    const status = this.text(
+      rows.map((c) => c.entity),
+      () => {
+        const values = rows.map((c) => number(this.raw(c.entity)))
+        const low = values.filter((n) => n !== null && n < 20).length
+        const missing = values.filter((n) => n === null).length
+        const summary = [low && low + ' 台低电量', missing && missing + ' 台无读数'].filter(Boolean)
+        return summary.length
+          ? summary.join(' · ')
+          : values.length
+            ? '最低 ' + Math.min(...values) + '%'
+            : '暂无设备'
+      },
+    )
+    const items = rows
+      .map((c) => {
+        const id = c.entity
+        const glyph = c.name.includes('门磁')
+          ? 'door'
+          : c.name.includes('人体')
+            ? 'motion-sensor'
+            : 'thermometer'
+        const mark = this.bind(id, (el) => {
+          const n = number(this.raw(id))
+          el.style.setProperty('--amount', clamp(n ?? 0) + '%')
+          el.classList.toggle('low', n !== null && n < 20)
+          el.classList.toggle('unknown', n === null)
+          el.style.order = n === null ? -1 : Math.round(n)
+        })
+        const label = this.text(id, () => {
+          const n = number(this.raw(id))
+          return n === null ? this.fmt(id) : (n < 20 ? '低电量 · ' : '') + n + '%'
+        })
+        return info(
+          id,
+          `<span class="row"><b>${icon(glyph)}${esc(c.name)}</b><strong>${label}</strong></span>
+        <span class="bar"><i></i></span>`,
+          'panel battery-row',
+          mark,
+        )
+      })
+      .join('')
+    return `<div class="intro"><div>${icon('battery-medium')}<b>${status}</b></div><small>${rows.length} 台设备 · 低于 20% 提醒</small></div>
+      <div class="grid batteries">${items}</div>`
+  }
+  environment() {
+    const readings = this.config.rooms
+      .map((r) => {
+        const stat = (id, name, glyph, unit) =>
+          info(
+            id,
+            icon(glyph) + this.measure(id, unit),
+            'environment-value',
+            `title="查看${esc(r.title + name)}记录"`,
+          )
+        return `<section class="reading"><b>${esc(r.title)}</b>
+        ${stat(r.temp, '温度', 'thermometer', '°C')}${stat(r.humidity, '湿度', 'water-outline', '%')}</section>`
+      })
+      .join('')
+    return `<div class="sensors">${readings}</div>
+      <div class="split">${this.config.groups.map((g) => this.section(g)).join('')}</div>`
+  }
+  camera() {
+    return (
+      this.refrigerator() +
+      '<div class="split camera">' +
+      this.config.groups.map((g) => this.section(g)).join('') +
+      '</div>'
+    )
+  }
+}
+if (!customElements.get('feng-panel')) customElements.define('feng-panel', FengPanel)

@@ -1,0 +1,194 @@
+import { chromium } from 'playwright'
+import { readFile } from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import { views } from '../demo/data.js'
+
+const screenshots = process.argv.includes('--screenshots')
+const browser = await chromium.launch({ executablePath: process.env.FENGHOME_BROWSER || undefined })
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(5000)
+  // 只为独立预览提供本地资源，任何外网或 HA 请求都不能离开测试页。
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const file = url.pathname.slice(1)
+    if (
+      url.origin !== 'http://preview.test' ||
+      !/^(?:(?:demo\/)?[\w-]+\.(?:html|js)|node_modules\/@mdi\/js\/mdi\.js)$/.test(file)
+    )
+      return route.abort()
+    return route.fulfill({
+      contentType: file.endsWith('.js') ? 'text/javascript' : 'text/html',
+      body: await readFile(file),
+    })
+  })
+  await page.goto('http://preview.test/demo/index.html?page=rooms')
+  const first = (q) => page.locator(q).first()
+  const show = async (name, theme) =>
+    page.evaluate(
+      ({ name, theme }) => {
+        localStorage.setItem('feng-home-mode', theme)
+        history.replaceState(null, '', '?page=' + name)
+        dispatchEvent(new PopStateEvent('popstate'))
+      },
+      { name, theme },
+    )
+  const shot = async (file) => {
+    if (screenshots)
+      await page.screenshot({ path: 'docs/' + file + '.png', animations: 'disabled' })
+  }
+  await first('.room-panel').waitFor()
+  let count = 0
+  for (const width of [320, 360, 390, 430, 720, 721, 820, 930, 1060, 1120, 1121, 1450, 2070]) {
+    await page.setViewportSize({ width, height: width <= 720 ? 844 : 842 })
+    for (const name of Object.keys(views)) {
+      await show(name, width === 390 || width === 1120 ? 'light' : 'dark')
+      const issues = await page.evaluate((path) => {
+        const panel = document.querySelector('feng-panel')
+        const root = panel.shadowRoot
+        if (panel.config.path !== path || !root.querySelector('h1')) return ['页面未加载']
+        const list = root.querySelectorAll('button,.panel,.ctrl,nav,main,.ac-top,.wrap,.room-stats')
+        const bad = [...list]
+          .filter(
+            (el) =>
+              el.clientWidth &&
+              (el.scrollWidth > el.clientWidth + 2 ||
+                el.getBoundingClientRect().right > innerWidth + 1),
+          )
+          .map((el) => el.className)
+        if (innerWidth <= 720) {
+          const dock = root.querySelector('nav').getBoundingClientRect()
+          const content = root.querySelector('.wrap').getBoundingClientRect()
+          if (dock.height === 0 || dock.bottom > innerHeight + 1 || dock.top < content.bottom - 1)
+            bad.push('移动导航遮挡')
+          if (root.querySelectorAll('nav [aria-current=page]').length !== 1)
+            bad.push('当前页面标识')
+        }
+        return bad
+      }, name)
+      assert.deepEqual(issues, [], name + ' ' + width + 'px ' + issues.join(','))
+      if (width === 1450 && name === 'rooms') await shot('01-rooms')
+      if (width === 390 && name === 'batteries') await shot('04-batteries')
+      count++
+    }
+  }
+  for (const width of [390, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    await show('rooms', width === 390 ? 'light' : 'dark')
+    const mode = first('[data-field=mode]')
+    await mode.click()
+    await first('.pick').waitFor()
+    const menu = await first('.picker-dialog').boundingBox()
+    const trigger = await mode.boundingBox()
+    if (width === 390) assert.ok(Math.abs(menu.y + menu.height - 844) < 2)
+    else
+      assert.ok(
+        Math.abs(menu.x + menu.width - trigger.x - trigger.width) < 2,
+        '模式菜单应对齐触发按钮',
+      )
+    if (width === 390) await shot('02-mode')
+    else {
+      // 模拟 HA 侧栏展开与收起。窗口本身不变，只有面板实际可用宽度变化。
+      for (const padding of ['256px', '0px']) {
+        await page.evaluate((pad) => {
+          document.body.style.paddingLeft = pad
+          return new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          )
+        }, padding)
+        const after = await first('.picker-dialog').boundingBox()
+        const button = await mode.boundingBox()
+        assert.ok(
+          Math.abs(after.x + after.width - button.x - button.width) < 2,
+          '侧栏变化后仍应对齐',
+        )
+      }
+    }
+    await page.keyboard.press('Escape')
+    await first('[data-guard=socket]').click()
+    await first('.confirm-device[open]').waitFor()
+    if (width === 390) await shot('03-confirm')
+    await first('.confirm-device [value=cancel]').click()
+    assert.equal(await first('[data-guard=socket]').getAttribute('aria-checked'), 'true')
+    await first('[data-do=fridge]').click()
+    await first('.fridge-dialog .choice').click()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('dialog[open]').count(), 1)
+    await page.keyboard.press('Escape')
+    await first('[data-do=theme]').click()
+    await first('[data-key=iris]').click()
+    await first('.done').click()
+    assert.equal(await first('feng-panel').getAttribute('data-color'), 'iris')
+    await first('[data-do=theme]').click()
+    await first('[data-key=blue]').click()
+    await first('.done').click()
+    await mode.click()
+    await first('.pick[data-mode=cool]').click()
+    await page.waitForFunction(() =>
+      document
+        .querySelector('feng-panel')
+        .shadowRoot.querySelector('[data-field=mode]')
+        .textContent.includes('制冷'),
+    )
+    await first('[data-do=warmer]').click()
+    await page.waitForFunction(() =>
+      document
+        .querySelector('feng-panel')
+        .shadowRoot.querySelector('.ac-adjust')
+        .textContent.includes('23.5'),
+    )
+    await first('[data-do=cooler]').click()
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('feng-panel').shadowRoot.querySelector('[data-do=warmer]').disabled,
+    )
+    await mode.click()
+    await first('.pick[data-mode=heat]').click()
+    await page.waitForFunction(() =>
+      document
+        .querySelector('feng-panel')
+        .shadowRoot.querySelector('[data-field=mode]')
+        .textContent.includes('制热'),
+    )
+  }
+  // 同一个模拟灯光应出现在三个入口。状态推送不应重新读取注册表。
+  for (const width of [320, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    const result = await page.evaluate(async () => {
+      const { views } = await import('/demo/data.js')
+      const panel = document.querySelector('feng-panel')
+      const entity = 'light.study'
+      let reads = 0
+      panel.hass = {
+        ...panel.hass,
+        connection: {},
+        states: {
+          ...panel.hass.states,
+          [entity]: { entity_id: entity, state: 'off', attributes: {} },
+        },
+        areas: { study: { name: '餐厅' } },
+        devices: { demo: { area_id: 'study' } },
+        async callWS() {
+          reads++
+          return [{ entity_id: entity, device_id: 'demo', name: '阅读灯', labels: ['lamp'] }]
+        },
+      }
+      const result = []
+      for (const path of ['rooms', 'overview', 'lights']) {
+        panel.setConfig({ ...views[path], deviceLabels: { lamp: 'lamp' } })
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        const el = panel.shadowRoot.querySelector('button[role=switch][data-key="light.study"]')
+        result.push(el?.getAttribute('aria-label'))
+        panel.hass = { ...panel.hass }
+      }
+      return [reads, ...result]
+    })
+    assert.deepEqual(result, [1, '阅读灯开关', '餐厅阅读灯开关', '餐厅阅读灯开关'])
+  }
+  assert.deepEqual(errors, [])
+  console.log(count + ' 组布局检查和两档宽度的交互检查通过')
+} finally {
+  await browser.close()
+}

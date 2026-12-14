@@ -1,0 +1,16 @@
+{
+  "name": "fenghome",
+  "private": true,
+  "type": "module",
+  "description": "Home Assistant 桌面与手机家庭面板",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "demo": "python3 -m http.server 5173 --bind 127.0.0.1",
+    "test:ui": "node tests/ui.mjs",
+    "screenshots": "node tests/ui.mjs --screenshots"
+  },
+  "devDependencies": {
+    "@mdi/js": "7.4.47",
+    "playwright": "1.62.1"
+  }
+}

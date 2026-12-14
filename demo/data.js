@@ -1,0 +1,252 @@
+// 全部数据在浏览器内合成。这里的实体仅用于演示，无需家庭服务或账号。
+import { display } from '../metrics.js'
+export const states = {}
+function add(entity, state, attrs = {}) {
+  states[entity] = { entity_id: entity, state: String(state), attributes: attrs }
+  return entity
+}
+function tile(name, id, state, icon, attrs = {}, guard = '') {
+  return { type: 'tile', name, entity: add(id, state, { friendly_name: name, ...attrs }), icon, guard }
+}
+function lamp(name, id, on = false) {
+  return tile(name, 'switch.' + id, on ? 'on' : 'off', 'ceiling-light-outline')
+}
+function ac(id, mode, temp) {
+  return tile('空调', 'climate.' + id, mode, 'air-conditioner', {
+    hvac_modes: ['cool', 'heat', 'dry', 'fan_only', 'off'],
+    fan_modes: ['自动', '低风', '中风', '高风'],
+    fan_mode: '自动',
+    current_temperature: 23,
+    temperature: temp,
+    target_temp_step: 0.5,
+    min_temp: 16,
+    max_temp: 30,
+  })
+}
+const door = tile('入户门', 'binary_sensor.entry', 'off', 'door', { device_class: 'door' })
+const motion = tile(
+  '最近移动',
+  'event.motion',
+  new Date(Date.now() - 450000).toISOString(),
+  'motion-sensor',
+)
+const cameraPower = tile('摄像机电源', 'switch.camera', 'on', 'cctv', {}, 'camera')
+const socket = tile('插座', 'switch.desk', 'on', 'power-socket-au', {}, 'socket')
+const roomData = [
+  [
+    '客厅',
+    22.6,
+    50,
+    [ac('living', 'heat', 23), lamp('主灯', 'main', true), lamp('氛围灯', 'mood'), door],
+  ],
+  [
+    '次卧',
+    21.8,
+    54,
+    [
+      ac('guest', 'off', 25),
+      lamp('主灯', 'guest'),
+      lamp('台灯', 'reading', true),
+      tile('窗户', 'binary_sensor.window', 'on', 'window-open'),
+      socket,
+    ],
+  ],
+  ['厨房', 23.4, 60, [cameraPower]],
+  ['主卧', 22.2, 48, [ac('bedroom', 'off', 24)]],
+  ['餐厅', 22.9, 50, [lamp('吊灯', 'dining')]],
+  [
+    '洗手间',
+    21.4,
+    63,
+    [tile('光照', 'sensor.lux', 55, 'brightness-6', { unit_of_measurement: 'lx' }), motion],
+  ],
+]
+const rooms = roomData.map(([title, t, h, controls], index) => ({
+  title,
+  index,
+  controls,
+  temp: add('sensor.demo_temp_' + index, t, { unit_of_measurement: '°C' }),
+  humidity: add('sensor.demo_rh_' + index, h, { unit_of_measurement: '%' }),
+  lamps: controls.filter((c) => c.icon === 'ceiling-light-outline').map((c) => c.entity),
+}))
+const lights = rooms.flatMap((r) =>
+  r.controls.filter((c) => r.lamps.includes(c.entity)).map((c) => ({ ...c, name: r.title + c.name })),
+)
+const lampIds = lights.map((c) => c.entity)
+const climate = rooms.flatMap((r) =>
+  r.controls
+    .filter((c) => c.entity.startsWith('climate.'))
+    .map((c) => ({ ...c, name: r.title + c.name })),
+)
+const batteries = [
+  ...rooms.map((r) => r.title + '温湿度计'),
+  '客厅门磁',
+  '次卧门磁',
+  '洗手间人体传感器',
+].map((name, i) => ({
+  name,
+  entity: add('sensor.battery_' + i, [82, 94, 72, 65, 53, 92, 36, 16, 76][i], {
+    unit_of_measurement: '%',
+  }),
+}))
+const fridge = {
+  room: 2,
+  zones: [
+    ['冷藏', 4],
+    ['变温', 0],
+    ['冷冻', -18],
+  ].map(([name, t], i) => ({
+    name,
+    temperature: add('sensor.zone_' + i, t, { unit_of_measurement: '°C' }),
+    target:
+      i === 1
+        ? add('select.zone_target', '0℃', { options: ['-6℃', '-3℃', '0℃', '2℃', '5℃', 'OFF'] })
+        : add('sensor.target_' + i, t + '℃'),
+  })),
+  modes: [
+    tile('智能', 'switch.smart', 'on'),
+    tile('珍品', 'switch.preserve', 'off'),
+    tile('速冻', 'binary_sensor.freeze', 'off'),
+  ],
+}
+const sample = {
+  cpu: 40,
+  ram: 34,
+  disk: 64,
+  load: 0.3,
+  wifi: -42,
+  uptime: 53,
+  containers: 3,
+  control: 1,
+  battery: 70,
+  temp: 24,
+  voltage: 3.9,
+  online: 1,
+  current: 80,
+  usb: 370,
+  limit: 500,
+  down: 8.5,
+  upload: 1.2,
+  router_temp: 44,
+  router_ram: 43,
+  router_load: 0.4,
+  router_up: 121,
+  leases: 12,
+  v6: 1,
+  daily_rx: 3120000000,
+  daily_tx: 328000000,
+  gateway_ms: 1.8,
+  internet_ms: 26,
+  backup_last_successful_automatic_backup: '今天 04:00',
+  backup_next_scheduled_automatic_backup: '明天 04:00',
+  backup_backup_manager_state: 'idle',
+  backup_last_successful_automatic_backup_size: 28,
+}
+const units = {
+  cpu: '°C',
+  temp: '°C',
+  router_temp: '°C',
+  ram: '%',
+  router_ram: '%',
+  battery: '%',
+  disk: 'GiB',
+  limit: 'mA',
+  usb: 'mA',
+  internet_ms: 'ms',
+  gateway_ms: 'ms',
+  backup_last_successful_automatic_backup_size: 'MiB',
+}
+const ops = Object.entries(sample).map(([key, value]) => ({
+  primary: display[key][1],
+  icon: display[key][0],
+  entity: add('sensor.host_' + key, value, { unit_of_measurement: units[key] || '' }),
+}))
+add('sensor.host_telemetry', Date.now() / 1000)
+const graph = (title, icon, entities) => ({
+  title,
+  icon,
+  items: [{ type: 'history-graph', entities, hours_to_show: 24 }],
+})
+export const views = {
+  overview: {
+    rooms,
+    lights,
+    batteries,
+    climate,
+    fridge,
+    activity: [door, motion],
+    system: ops.filter((c) => ['芯片温度', '电池电量', '手机内存'].includes(c.primary)),
+    backup: 'sensor.host_backup_last_successful_automatic_backup',
+    weather: add('weather.demo', '多云', { temperature: 21 }),
+    camera: add('camera.demo', '空闲'),
+  },
+  rooms: {
+    rooms,
+    fridge,
+    powerMeters: { [socket.entity]: add('sensor.desk_power', 68, { unit_of_measurement: 'W' }) },
+  },
+  lights: {
+    groups: [
+      {
+        items: [
+          ...lights,
+          tile('走廊感应', 'binary_sensor.presence', 'off', 'motion-sensor'),
+          tile('夜灯定时', 'automation.timer', 'on', 'timer-outline'),
+        ],
+      },
+    ],
+  },
+  camera: {
+    fridge,
+    groups: [
+      {
+        title: '摄像机',
+        icon: 'cctv',
+        items: [
+          cameraPower,
+          tile('夜视模式', 'select.vision', '自动', 'weather-night', { options: ['开', '关', '自动'] }),
+          tile(
+            '录像模式',
+            'select.record',
+            '没有录制',
+            'video',
+            { options: ['没有录制', '移动录制', '一直录制'] },
+            'record',
+          ),
+        ],
+      },
+      {
+        title: '活动与侦测',
+        icon: 'motion-sensor',
+        items: [
+          motion,
+          tile('移动侦测', 'switch.detect', 'on', 'motion-sensor'),
+          tile('夜间提醒', 'automation.notify', 'on', 'bell-outline'),
+        ],
+      },
+    ],
+  },
+  environment: {
+    rooms,
+    groups: [
+      graph(
+        '24 小时温度',
+        'thermometer',
+        rooms.map((r) => r.temp),
+      ),
+      graph(
+        '24 小时湿度',
+        'water-outline',
+        rooms.map((r) => r.humidity),
+      ),
+    ],
+  },
+  batteries: { batteries },
+  ops: {
+    hostName: '家庭服务器',
+    hostDescription: '演示主机',
+    groups: [{ items: ops }, graph('宽带速率', 'wan', ['sensor.host_down', 'sensor.host_upload'])],
+  },
+}
+for (const [path, view] of Object.entries(views))
+  Object.assign(view, { type: 'custom:feng-panel', path, lampIds })

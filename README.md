@@ -1,0 +1,124 @@
+# FengHome
+
+给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维共用一套控件。点名称看详情，点开关操作，调档位时看设备实际支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
+
+[设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [本地预览](#本地预览)
+
+![桌面深色房间页，设备较多的房间排在第一行](docs/01-rooms.png)
+
+| 手机选模式 | 关闭插座前确认 | 电池状态 |
+| --- | --- | --- |
+| <img src="docs/02-mode.png" width="240" alt="浅色模式下从底部选择空调运行模式"> | <img src="docs/03-confirm.png" width="240" alt="确认断电前显示功率和后果，默认取消"> | <img src="docs/04-batteries.png" width="240" alt="电池页标出低电量并按电量排序"> |
+
+四张图片均来自模拟家庭。图 1 的温湿度读数各自打开历史。图 2 把模式选择和电源分开。图 3 让用户在断电之前看到功率。图 4 用文字和颜色提示低电量。外观提供雾蓝、紫藤、琥珀、岩灰四种强调色，明暗偏好只保存在当前浏览器和当前站点。
+
+## 给已有房间加设备
+
+面板已绑定 HA 标签时，新增常用设备无需重新部署脚本。
+
+1. 在 Home Assistant 完成设备接入。把它分配到和面板同名的区域，例如「餐厅」。实体单独设置的区域优先。
+2. 打开 **设置 → 设备与服务 → 实体**。找到要展示的单个实体，点齿轮，添加下表中的一个标签并保存。一个多功能设备可以给不同实体分配不同标签。
+3. 整页刷新面板。检查房间、摘要和具体控件。标签冲突或配置不完整时，展开「设备配置提示」。移除标签再刷新可撤下动态卡片，设备仍留在 HA。
+
+| 给哪个实体打标签 | 标签名 | 会出现在哪里 |
+| --- | --- | --- |
+| 灯的 `light` 或专门控制灯的 `switch` | FengHome 灯光 | 总览、房间、灯光及亮灯统计 |
+| 插座的 `switch` | FengHome 插座 | 房间，关闭前确认。同一设备恰有一个可见功率传感器时显示功率 |
+| `sensor`、`binary_sensor`、`event`、`climate`、`switch`、`select` | FengHome 房间 | 读数点开详情，开关关闭前确认，空调也加入总览 |
+| 单位为 `%` 的电量 `sensor` | FengHome 电池 | 电池页和总览最低电量 |
+
+例如新增带电池的窗磁，把开关状态实体标为「FengHome 房间」，电量实体标为「FengHome 电池」。不要把插座或摄像机当灯标记。标签只控制面板呈现，不改变 HA 权限、自动化或语音助手的暴露范围。
+
+每个连接缓存一次标签索引。禁用和隐藏的实体会跳过。固定配置由原卡片维护，`devicePinned` 中的实体忽略增量清单和标签。新房间、专用冰箱、视频流及新的设备类型需要单独配置。温湿度传感器作为普通读数添加时，房间顶部的主读数仍由 `temp` 和 `humidity` 指定。
+
+## 本地预览
+
+准备 Node.js 22 或更新版本、npm、Python 3，在仓库根目录运行以下命令。
+
+```sh
+npm ci
+npm run demo
+```
+
+打开 [本地演示](http://127.0.0.1:5173/demo/)。模拟开关只修改页面内存，刷新恢复初始值。历史图、助手及设备详情是演示占位，未接入真实视频。预览服务只监听本机，服务目录为仓库根目录。私有配置建议放在仓库外。
+
+## 接到自己的 HA
+
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r8.2/` 下放入以下八个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r8.2/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
+4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
+
+```text
+art.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
+```
+
+```yaml
+views:
+  - title: 房间
+    path: rooms
+    type: panel
+    cards:
+      - type: custom:feng-panel
+        path: rooms
+        dashboard: /home-rooms
+        lampIds: []
+        deviceLabels:
+          lamp: demo_lamp
+          room: demo_room
+          outlet: demo_outlet
+          battery: demo_battery
+        rooms:
+          - index: 0
+            title: 餐厅
+            temp: sensor.dining_temperature
+            humidity: sensor.dining_humidity
+            lamps: []
+            controls: []
+```
+
+[模拟数据](demo/data.js) 中的 `views` 给出各页的卡片配置形状。将实体替换为自己的设备，保持房间编号稳定。真实设备配置保留在本地。不要公开 HA 的配置导出、备份、凭据、摄像机地址和真实截图。
+
+| path | 主要配置 |
+| --- | --- |
+| overview | rooms、lights、climate、batteries、activity、system、weather、camera、backup、assist，可选 greetingName 和 fridge |
+| rooms | rooms、lampIds，可选 powerMeters、fridge |
+| lights | groups、lampIds |
+| camera | groups，可选 fridge。原生视频卡片放在本页 |
+| environment | rooms、groups，按需放入 HA 历史图 |
+| batteries | batteries，使用 name 和 entity |
+| ops | groups、metricPrefix、hostName、hostDescription。指标定义见 [metrics.js](metrics.js)，需要自行提供相应传感器 |
+
+跨页同步需要在 overview、rooms、lights 和 batteries 四张卡片使用同一份 `deviceLabels`，并给没有 rooms 的卡片配置 `deviceRooms` 区域名称数组。用 `devicePinned` 实体 ID 数组保护已固定的控件。单独配置的插座应带 `guard: socket`。摄像机、存储和录像的保护规则见[设计规范](.agents/skills/fenghome-design/references/design.md)。
+
+### 可选的批量清单
+
+没有标签管理权限或需要固定名称、手工指定功率来源时，可以在本地维护一个 JSON 数组。以下为示例 `devices.json`。同一实体只选择一种接入方式。
+
+```json
+[
+  {"kind":"lamp","room":"餐厅","name":"吊灯","entity":"light.dining"},
+  {"kind":"outlet","room":"餐厅","name":"插座","entity":"switch.dining","power":"sensor.dining_watts"},
+  {"kind":"room","room":"餐厅","name":"窗户","entity":"binary_sensor.window"},
+  {"kind":"battery","room":"餐厅","name":"窗磁","entity":"sensor.window_battery"}
+]
+```
+
+```sh
+node catalog.mjs ../private/dashboard.json ../private/devices.json ../private/next.json
+```
+
+输入是含 views 数组的仪表盘 JSON。脚本校验房间、实体类型和重复项，替换四个相关视图的增量清单，拒绝覆盖已存在的输出文件。实际单位和设备状态由面板在 HA 内校验。脚本不联网。对照差异后通过 HA 仪表盘编辑入口应用，避免直接编辑运行中的存储文件。`migrate.mjs` 仅用于匹配旧版 feng-house 结构的配置。
+
+## 设计和验证
+
+项目技能位于 [当前仓库的 .agents/skills/fenghome-design](.agents/skills/fenghome-design/SKILL.md)。在支持技能的工作区可调用 `$fenghome-design`。新增控件先查 [tokens.js](tokens.js) 和 [设计规范](.agents/skills/fenghome-design/references/design.md)，再补模拟设备和测试。
+
+```sh
+npm test
+npx playwright install chromium
+npm run test:ui
+npm run screenshots
+```
+
+可用环境变量 `FENGHOME_BROWSER` 指定已有 Chromium 内核浏览器的可执行文件。UI 检查覆盖 7 页 × 13 个宽度，另测两档宽度的菜单、取消、空调步进、主题、标签接入与跨页同步。模拟器不能代替真实设备回报、HA 原生卡片和手机 WebView 验收。

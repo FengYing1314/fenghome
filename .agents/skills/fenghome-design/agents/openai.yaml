@@ -1,0 +1,4 @@
+interface:
+  display_name: "FengHome 界面设计"
+  short_description: "设计和检查 Home Assistant 家庭面板的桌面与移动布局、设备交互和主题"
+  default_prompt: "使用 $fenghome-design 检查并改进 FengHome 页面，统一设备控制、状态反馈、明暗主题和手机布局。"
