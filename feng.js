@@ -1,3 +1,4 @@
+import { canManage, openContainers } from './containers.js'
 import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automations.js'
 import { applyDevices, labeledDevices } from './devices.js'
 import { palettes } from './tokens.js'
@@ -151,6 +152,7 @@ class FengPanel extends HTMLElement {
       return
     }
     const { do: op, key } = btn.dataset
+    if (op === 'containers') return openContainers(this, btn, key)
     if (op === 'copy-game' && key === this.config.minecraft?.address) {
       try {
         await navigator.clipboard.writeText(key)
@@ -614,6 +616,12 @@ class FengPanel extends HTMLElement {
         el.classList.toggle('unready', unavailable(v))
         el.classList.toggle('problem', ['online', 'control', 'v6'].includes(key) && number(v) === 0)
       })
+      if (key === 'containers' && canManage(this.hass)) {
+        return action('containers', entity,
+          `<span class="metric-key">${icon(glyph)}${label}</span>
+           <strong>${this.value(entity)}</strong><span class="ct-enter">管理${icon('chevron-right')}</span>`,
+          'metric ct-entry', binding + ' aria-haspopup="dialog" aria-expanded="false"')
+      }
       return info(
         entity,
         `<span class="metric-key">${icon(glyph)}${label}</span>

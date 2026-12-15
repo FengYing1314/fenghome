@@ -44,13 +44,13 @@ npm run demo
 
 ## 接到自己的 HA
 
-1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r12/` 下放入以下九个文件，保持相对路径。这个静态目录只放通用脚本。
-2. 在仪表盘资源中注册 `/local/fenghome/r12/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r13/` 下放入以下十个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r13/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
 3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
 4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
 
 ```text
-art.js  automations.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
+art.js  automations.js  containers.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
 ```
 
 ```yaml
@@ -90,6 +90,10 @@ views:
 | ops | groups、metricPrefix、hostName、hostDescription。指标定义见 [metrics.js](metrics.js)，需要自行提供相应传感器 |
 
 跨页同步需要在 overview、rooms、lights 和 batteries 四张卡片使用同一份 `deviceLabels`，并给没有 rooms 的卡片配置 `deviceRooms` 区域名称数组。用 `devicePinned` 实体 ID 数组保护已固定的控件。单独配置的插座应带 `guard: socket`。摄像机、存储和录像的保护规则见[设计规范](.agents/skills/fenghome-design/references/design.md)。
+
+## 容器管理
+
+运维页原有的「运行容器」可选接入[宿主机管理服务](server/README.md)。管理员点击后查看容器状态、CPU、内存、运行时长及详情，按授权启动、停止和重启。弹窗保留数量历史，手机上主机详情折叠时也能看到管理入口。未安装集成或没有管理员权限时点击仍打开历史。预览环境仅在内存里模拟容器操作。
 
 ## 游戏服状态
 
@@ -190,6 +194,7 @@ node catalog.mjs ../private/dashboard.json ../private/devices.json ../private/ne
 
 ```sh
 npm test
+python3 -B server/test_bridge.py
 npx playwright install chromium
 npm run test:ui
 npm run screenshots

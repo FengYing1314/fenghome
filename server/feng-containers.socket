@@ -1,0 +1,12 @@
+[Unit]
+Description=FengHome container controls (local only)
+
+[Socket]
+ListenStream=/opt/homeassistant/config/.feng-containers.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

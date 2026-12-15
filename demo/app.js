@@ -45,7 +45,7 @@ const show = () => {
     if (a.textContent === pages[view.path]) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   }
-  panel.hass = { ...panel.hass, user: { is_admin: view.path === 'automations' } }
+  panel.hass = { ...panel.hass, user: { is_admin: ['automations', 'ops'].includes(view.path) } }
   panel.setConfig({ ...view, preview: true })
   window.scrollTo(0, 0)
 }
@@ -90,7 +90,17 @@ window.loadCardHelpers = async () => ({
     return canvas
   },
 })
+const services = [
+  ['hub', 'Home Assistant', 'home', 'home:stable', 1.3, 580, 67500],
+  ['sandbox', '方块世界', 'game', 'game:stable', 8.2, 1654, 3650],
+  ['video', '摄像头转流', 'camera', 'bridge:2', 0, 42, 9200],
+].map(([name, title, kind, image, cpu, memory, uptime]) => ({
+  name, title, kind, image, cpu, memory: memory * 1048576, uptime,
+  restarts: 0, revision: '1', state: 'running', actions: kind === 'home' ? [] : ['restart','stop'],
+  memory_limit: kind === 'game' ? 4294967296 : null, cores: kind === 'game' ? 3 : null,
+}))
 panel.hass = {
+  config: { components: ['feng_containers'] },
   states,
   user: { is_admin: false },
   themes: { darkMode: matchMedia('(prefers-color-scheme: dark)').matches },
@@ -137,7 +147,23 @@ panel.hass = {
     if (data.fan_mode) attributes.fan_mode = data.fan_mode
     panel.hass = { ...panel.hass, states: { ...panel.hass.states, [id]: { ...s, state, attributes } } }
   },
-  async callWS({ entity_ids }) {
+  async callWS({ entity_ids, type, name, revision, operation }) {
+    if (type === 'feng_containers/list') return { items: structuredClone(services) }
+    if (type === 'feng_containers/control') {
+      const item = services.find((row) => row.name === name)
+      if (!item?.actions.includes(operation) || item.revision !== revision) return { error: 'changed' }
+      const stopped = operation === 'stop'
+      item.revision = String(Number(revision) + 1)
+      item.state = stopped ? 'exited' : 'running'
+      item.actions = stopped ? ['start'] : ['restart', 'stop']
+      item.uptime = stopped ? null : 0
+      item.cpu = stopped ? null : 1.2
+      item.memory = stopped ? null : 512 * 1048576
+      const id = 'sensor.host_containers'
+      const count = services.filter((row) => row.state === 'running').length
+      panel.hass = { ...panel.hass, states: { ...panel.hass.states, [id]: { ...states[id], state: String(count) } } }
+      return { ok: true }
+    }
     return Object.fromEntries(
       entity_ids.map((id, i) => [
         id,

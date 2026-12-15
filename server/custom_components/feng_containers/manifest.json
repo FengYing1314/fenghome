@@ -1,0 +1,9 @@
+{
+  "domain": "feng_containers",
+  "name": "FengHome 容器管理",
+  "codeowners": [],
+  "dependencies": ["websocket_api"],
+  "documentation": "https://github.com/FengYing1314/fenghome",
+  "iot_class": "local_polling",
+  "version": "1.0.0"
+}

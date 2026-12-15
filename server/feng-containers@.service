@@ -1,0 +1,20 @@
+[Unit]
+Description=FengHome restricted container request
+After=docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/feng-containers/bridge.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=175
+UMask=0077
+RuntimeDirectory=feng-containers
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET

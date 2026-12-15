@@ -659,6 +659,75 @@ button[aria-busy=true]{cursor:progress}
   .rule-group .panel{padding:0 var(--space-2)}
   .rule-time,.rule-time small{font-size:12px}
 }
+/* 容器管理 */
+.ct-entry{gap:var(--space-2);border-radius:var(--radius-sm)}
+.ct-entry strong{margin-left:auto}
+.ct-entry .ct-enter{display:inline-flex;align-items:center;color:var(--accent);font-weight:600;font-size:var(--label)}
+.ct-enter ha-icon{--mdc-icon-size:17px}
+.ct-dialog{width:min(610px,calc(100% - 32px));max-height:min(92dvh,880px);overflow:hidden}
+.ct-dialog[open]{display:flex;flex-direction:column}
+.ct-dialog [hidden]{display:none!important}
+.ct-top,.ct-summary,.ct-head,.ct-foot,.ct-bottom,.ct-bottom button,.ct-lock,.ct-state{
+  display:flex;align-items:center;gap:var(--space-2)
+}
+.ct-top,.ct-foot,.ct-summary,.ct-feedback{padding-inline:var(--inset);flex:none}
+.ct-top{padding-top:var(--space-3)}
+.ct-top h2{font-size:var(--section);margin-right:auto}
+.ct-top h2 ha-icon{--mdc-icon-size:26px}
+.ct-top button{width:var(--hit);height:var(--hit);display:grid;place-items:center;border-radius:50%;color:var(--sub)}
+.ct-refresh:hover{color:var(--accent);background:var(--quiet)}
+.ct-summary,.ct-foot{justify-content:space-between}
+.ct-summary{padding-block:var(--space-1) var(--space-3)}
+.ct-summary b{color:var(--accent);font-size:var(--label)}
+.ct-feedback{font-size:var(--label);color:var(--accent);padding-bottom:var(--space-3)}
+.ct-feedback:empty{display:none}
+.ct-feedback.failed{color:var(--danger)}
+.ct-list{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 var(--inset) var(--space-3)}
+.ct-list article{background:var(--quiet);padding:var(--space-3) var(--space-4) var(--space-1);border-radius:var(--radius-md)}
+.ct-list article+article{margin-top:var(--space-3)}
+.ct-head b{font-size:var(--title);overflow-wrap:anywhere;min-width:0}
+.ct-head i{display:grid;width:32px;height:32px;place-items:center;color:var(--symbol);font-style:normal;flex:none}
+[data-glyph="home-assistant"] .ct-head i{color:var(--skyblue)}
+[data-glyph="cube-outline"] .ct-head i{color:var(--lavender)}
+[data-glyph="cctv"] .ct-head i{color:var(--gold)}
+.ct-head i ha-icon{--mdc-icon-size:25px}
+.ct-state{margin-left:auto;font-size:var(--caption);color:var(--warning);font-weight:600;white-space:nowrap}
+.ct-state:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.ct-ok .ct-state{color:var(--skyblue)}
+.ct-readings{display:grid;grid-template-columns:1fr 1.2fr 1.2fr;gap:var(--space-1);padding-block:var(--space-3)}
+.ct-readings strong{display:block;font-size:var(--title);margin-top:2px}
+.ct-bottom{border-top:1px solid var(--rule);gap:var(--space-1)}
+.ct-bottom button,.ct-lock{min-height:var(--hit);gap:var(--space-1);font-size:var(--label);color:var(--sub)}
+.ct-bottom button{font-weight:600;border-radius:var(--radius-sm);justify-content:center;padding-inline:var(--space-2)}
+.ct-bottom ha-icon{--mdc-icon-size:17px}
+.ct-bottom .ct-more{margin-right:auto;padding-left:0}
+.ct-more[aria-expanded=true] ha-icon{transform:rotate(180deg)}
+.ct-bottom [data-op]{color:var(--accent)}
+.ct-bottom [data-op=stop]{color:var(--danger)}
+.ct-bottom button:hover{background:var(--panel)}
+.ct-list dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0;padding:var(--space-2) 0 var(--space-3);font-size:var(--caption)}
+.ct-list dt{color:var(--sub)}
+.ct-list dd{margin:0;overflow-wrap:anywhere;text-align:right}
+.ct-foot{border-top:1px solid var(--rule);padding-block:var(--space-1)}
+.ct-foot .link{gap:var(--space-1)}
+@container(max-width:720px){
+  .machines .machine:not(.expanded) .metrics:has(.ct-entry){display:block}
+  .machines .machine:not(.expanded) .metrics:has(.ct-entry)>:not(.ct-entry){display:none}
+  .ct-entry{gap:var(--space-2)}
+}
+@media(max-width:650px){
+  .ct-dialog{width:100%;max-width:100%;margin:0;inset:auto 0 0;max-height:94dvh;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  .ct-list article{padding-inline:var(--space-3)}
+  .ct-list .ct-head b,.ct-readings strong{font-size:var(--body)}
+  .ct-readings{grid-template-columns:.75fr 1fr 1.2fr}
+}
+@media(max-width:365px){
+  .ct-dialog{--inset:12px}
+  .ct-list article{padding-inline:var(--space-2)}
+  .ct-head,.ct-state{gap:var(--space-1)}
+  .ct-readings strong{font-size:var(--label)}
+  .ct-lock,.ct-dialog small{font-size:12px}
+}
 @media (forced-colors:active){
   .toggle i,.choice,.sample,.mode,.pick[aria-pressed=true]{border:1px solid ButtonText}
   .toggle i:after{background:ButtonText}

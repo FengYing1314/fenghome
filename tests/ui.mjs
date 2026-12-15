@@ -218,6 +218,8 @@ try {
     await search.fill('')
     assert.equal(await visible.count(), 6)
   }
+  // 重置标签测试覆盖的 WebSocket 模拟实现。
+  await page.goto('http://preview.test/demo/index.html?page=ops')
   for (const width of [320, 390, 1450]) {
     await page.setViewportSize({ width, height: 844 })
     const theme = width === 1450 ? 'dark' : 'light'
@@ -305,6 +307,67 @@ try {
     })
     assert.deepEqual(result, [1, '阅读灯开关', '餐厅阅读灯开关', '餐厅阅读灯开关'])
   }
+  // 重置标签测试覆盖的 WebSocket 模拟实现。
+  await page.goto('http://preview.test/demo/index.html?page=ops')
+  for (const width of [320, 390, 1450]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 844 })
+    await show('ops', width === 390 ? 'light' : 'dark')
+    await first('.ct-entry').click()
+    const dialog = first('.ct-dialog[open]')
+    await dialog.locator('article').nth(2).waitFor()
+    assert.equal(await dialog.locator('article').count(), 3)
+    assert.equal(await dialog.locator('article').first().locator('[data-op]:visible').count(), 0)
+    assert.match(await dialog.locator('.ct-summary').textContent(), /3 \/ 3/)
+    assert.equal(await dialog.evaluate((el) => [el, ...el.querySelectorAll('*')].some(
+      n => n.clientWidth && n.scrollWidth > n.clientWidth + 2
+    )), false)
+    if (process.env.FENGHOME_CAPTURE)
+      await page.screenshot({ path: process.env.FENGHOME_CAPTURE + '/containers-' + width + '.png' })
+    const game = dialog.locator('article').nth(1)
+    await game.locator('.ct-more').click()
+    await dialog.locator('.ct-refresh').click()
+    assert.equal(await game.locator('dl').isVisible(), true)
+    const stop = game.locator('[data-op="stop"]')
+    await stop.click()
+    await page.keyboard.press('Escape')
+    assert.equal(await stop.isVisible(), true)
+    await stop.click()
+    await first('.confirm-device [value=accept]').click()
+    await game.locator('[data-op="start"]').waitFor()
+    assert.match(await dialog.locator('.ct-summary').textContent(), /2 \/ 3/)
+    await game.locator('[data-op="start"]').click()
+    await first('.confirm-device [value=accept]').click()
+    await stop.waitFor()
+    await game.locator('[data-op="restart"]').click()
+    await first('.confirm-device [value=accept]').click()
+    await dialog.getByText(/已重启/).waitFor()
+    await dialog.locator('.ct-foot button').click()
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  // 读取失败时保留上次读数，但不得继续发送控制命令。
+  await first('.ct-entry').click()
+  await page.locator('.ct-dialog article').nth(2).waitFor()
+  await page.evaluate(() => {
+    const panel = document.querySelector('feng-panel')
+    const saved = panel.hass.callWS
+    panel.hass.callWS = async () => {
+      panel.hass.callWS = saved
+      throw Error('模拟断线')
+    }
+  })
+  await first('.ct-refresh').click()
+  await first('.ct-feedback.failed').waitFor()
+  assert.equal(await first('.ct-list [data-op=stop]:visible').isDisabled(), true)
+  await first('.ct-refresh').click()
+  await first('.ct-list [data-op=stop]:enabled:visible').waitFor()
+  await first('.ct-dialog .dismiss').click()
+  await page.evaluate(() => {
+    const panel = document.querySelector('feng-panel')
+    panel.hass = { ...panel.hass, user: { is_admin: false } }
+    panel.setConfig(panel.base)
+  })
+  assert.equal(await page.locator('.ct-entry').count(), 0)
+  assert.equal(await page.locator('[data-do=info][data-key="sensor.host_containers"]').count(), 1)
   assert.deepEqual(errors, [])
   console.log(count + ' 组布局检查和两档宽度的交互检查通过')
 } finally {
