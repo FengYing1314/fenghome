@@ -5,6 +5,7 @@ import { views } from '../demo/data.js'
 
 const screenshots = process.argv.includes('--screenshots')
 const screensOnly = process.argv.includes('--display-shots')
+const flowsOnly = process.argv.includes('--flow-shots')
 const gamesOnly = process.argv.includes('--game-shots')
 const browser = await chromium.launch({ executablePath: process.env.FENGHOME_BROWSER || undefined })
 try {
@@ -40,6 +41,7 @@ try {
   const shot = async (file) => {
     if (
       screenshots ||
+      (flowsOnly && /^(01|02|03|07|08|11|12)-/.test(file)) ||
       (screensOnly && file.includes('display')) ||
       (gamesOnly && file.includes('server'))
     )
@@ -85,6 +87,7 @@ try {
       }
       if (width === 1450 && name === 'automations') await shot('05-automations')
       if (width === 390 && name === 'automations') await shot('06-automations')
+      if (width === 390 && name === 'overview') await shot('11-overview')
       if (width === 1450 && name === 'rooms') await shot('01-rooms')
       if (width === 390 && name === 'batteries') await shot('04-batteries')
       count++
@@ -368,6 +371,115 @@ try {
   })
   assert.equal(await page.locator('.ct-entry').count(), 0)
   assert.equal(await page.locator('[data-do=info][data-key="sensor.host_containers"]').count(), 1)
+  // 从总览开始模拟实际点击。先验证不发命令的入口，再检查服务的目标和值。
+  for (const width of [390, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('http://preview.test/demo/index.html?page=overview')
+    await first('.lamp-switch').waitFor()
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      const send = panel.hass.callService
+      window.requests = []
+      panel.hass.callService = function (domain, service, data) {
+        window.requests.push({ domain, service, data })
+        return send.call(this, domain, service, data)
+      }
+    })
+    const requests = () => page.evaluate(() => window.requests.splice(0))
+    const lamp = first('.lamp-switch')
+    const original = await lamp.getAttribute('aria-checked')
+    await first('.lamp-more').click()
+    assert.deepEqual(await requests(), [])
+    await lamp.locator('b').click()
+    await first('.lamp-switch[aria-checked=false][data-key="switch.main"]:enabled').waitFor()
+    const sent = await requests()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].service, 'turn_off')
+    assert.equal(sent[0].data.entity_id, 'switch.main')
+    await lamp.locator('i').click()
+    await first('.lamp-switch[aria-checked=true][data-key="switch.main"]:enabled').waitFor()
+    assert.equal(await lamp.getAttribute('aria-checked'), original)
+    assert.equal((await requests()).length, 1)
+    await first('.lights-off').click()
+    await first('.confirm-device [value=cancel]').click()
+    assert.deepEqual(await requests(), [])
+    await first('.lights-off').click()
+    const changeLight = () => page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      const id = 'switch.mood'
+      const s = panel.hass.states[id]
+      panel.hass = { ...panel.hass, states: { ...panel.hass.states,
+        [id]: { ...s, state: s.state === 'off' ? 'on' : 'off' },
+      } }
+    })
+    await changeLight()
+    await first('.confirm-device [value=accept]').click()
+    await page.locator('main > .notice').filter({ hasText: /变化/ }).waitFor()
+    assert.deepEqual(await requests(), [])
+    await changeLight()
+    await first('.lights-off').click()
+    await first('.confirm-device [value=accept]').click()
+    await first('.lights-off:disabled').waitFor()
+    const group = await requests()
+    assert.deepEqual(group.map((r) => r.data.entity_id).sort(), ['switch.main', 'switch.reading'])
+    assert.ok(group.every((r) => r.service === 'turn_off'))
+    const setpoint = first('.ac-setpoint')
+    const warmer = first('[data-do=warmer]')
+    // 连点三次，最终只应发一次调温请求。
+    await warmer.click({ clickCount: 3 })
+    assert.match(await setpoint.textContent(), /24.5/)
+    await page.waitForFunction(() => window.requests.some((r) => r.service === 'set_temperature'))
+    assert.match(await setpoint.textContent(), /24.5/)
+    await first('.ac-setpoint:enabled').waitFor()
+    assert.deepEqual((await requests()).map((r) => r.data.temperature), [24.5])
+    await setpoint.click()
+    const currentTemp = first('.temperatures [aria-pressed=true]')
+    assert.equal(await currentTemp.innerText(), '24.5°')
+    if (width === 390) await shot('12-setpoint')
+    await currentTemp.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await first('.ac-setpoint:enabled').waitFor()
+    assert.deepEqual((await requests()).map((r) => r.data.temperature), [25])
+    await setpoint.click()
+    await page.getByRole('button', { name: '21°', exact: true }).click()
+    await first('.ac-setpoint:enabled').waitFor()
+    assert.deepEqual((await requests()).map((r) => r.data.temperature), [21])
+    await warmer.click()
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      const id = 'climate.living'
+      const state = panel.hass.states[id]
+      panel.hass = { ...panel.hass, states: { ...panel.hass.states,
+        [id]: { ...state, attributes: { ...state.attributes, temperature: 22 } },
+      } }
+    })
+    await first('.ac-setpoint:enabled').waitFor()
+    assert.match(await setpoint.textContent(), /22/)
+    assert.deepEqual(await requests(), [])
+    await first('.room-grid .room-1').scrollIntoViewIfNeeded()
+    const top = () => first('.wrap').evaluate((el) => Math.round(el.scrollTop))
+    const offset = await top()
+    await first('.room-grid .room-1').click()
+    await first('.room-tabs').waitFor()
+    const active = page.locator('.room-panel:visible')
+    assert.equal(await active.count(), 1)
+    assert.equal(await active.getAttribute('aria-label'), '次卧')
+    await first('[data-do=room-filter][data-key="0"]').click()
+    assert.equal(await active.getAttribute('aria-label'), '客厅')
+    assert.equal(new URL(page.url()).searchParams.get('room'), '0')
+    await first('[data-do=room-filter][data-key=""]').click()
+    assert.equal(await active.count(), views.rooms.rooms.length)
+    await page.goBack()
+    await first('.home-lamps').waitFor()
+    if (width === 390) {
+      assert.ok(offset > 0)
+      await page.waitForFunction((y) =>
+        Math.abs(document.querySelector('feng-panel').shadowRoot.querySelector('.wrap').scrollTop - y) < 2,
+      offset)
+      await first('feng-panel nav [aria-current=page]').click()
+      assert.equal(await top(), 0)
+    }
+  }
   assert.deepEqual(errors, [])
   console.log(count + ' 组布局检查和两档宽度的交互检查通过')
 } finally {

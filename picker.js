@@ -35,6 +35,7 @@ export function openPicker(trigger, state, choose) {
   if (field === 'mode' && state.state === 'off')
     add(popup, 'small', 'picker-hint', '选择模式后将启动空调')
   const list = add(popup, 'div', 'picker-list')
+  if (field === 'temperature') list.classList.add('temperatures')
   const buttons = values.map((v, i) => {
     const button = add(list, 'button', 'pick')
     const active = v === selected
@@ -45,7 +46,7 @@ export function openPicker(trigger, state, choose) {
       add(button, 'ha-icon', 'mode-icon').setAttribute('icon', 'mdi:' + glyph)
       if (field === 'mode') button.dataset.mode = v
     }
-    add(button, 'span', '', optionLabel(v))
+    add(button, 'span', '', field === 'temperature' ? v + '°' : optionLabel(v))
     if (active) add(button, 'ha-icon', 'tick').setAttribute('icon', 'mdi:check')
     return button
   })
@@ -56,9 +57,12 @@ export function openPicker(trigger, state, choose) {
     const current = buttons.indexOf(e.target)
     const last = buttons.length - 1
     if (current < 0 && e.target !== close) return
+    const columns = field === 'temperature' ? 4 : 1
     const index = {
-      ArrowDown: current === last ? 0 : current + 1,
-      ArrowUp: current <= 0 ? last : current - 1,
+      ArrowDown: current < 0 ? 0 : current === last ? 0 : Math.min(last, current + columns),
+      ArrowUp: current <= 0 ? last : Math.max(0, current - columns),
+      ArrowRight: columns === 1 ? undefined : Math.min(last, current + 1),
+      ArrowLeft: columns === 1 ? undefined : Math.max(0, current - 1),
       Home: 0,
       End: last,
     }[e.key]

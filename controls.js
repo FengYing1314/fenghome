@@ -25,18 +25,20 @@ export function optionLabel(value) {
 
 export function optionsFor(s, field) {
   const a = s?.attributes
+  if (field === 'temperature') return temperatures(s)
   const options = field === 'fan' ? a?.fan_modes : field === 'mode' ? a?.hvac_modes : a?.options
   return Array.isArray(options) ? options : []
 }
 
 export function valueFor(s, field) {
+  if (field === 'temperature') return number(s?.attributes.temperature)
   return field === 'fan' ? s?.attributes.fan_mode : s?.state
 }
 
-export function stepTarget(s, direction) {
+export function stepTarget(s, direction, pending) {
   if (!['heat', 'cool', 'heat_cool'].includes(s?.state)) return null
   const a = s.attributes
-  const v = number(a.temperature),
+  const v = number(pending ?? a.temperature),
     step = number(a.target_temp_step)
   const min = number(a.min_temp),
     max = number(a.max_temp)
@@ -98,9 +100,10 @@ export function command(s, field, value) {
         : current.state === 'off',
     )
   }
-  if (domain === 'climate' && (field === 'warmer' || field === 'cooler')) {
-    const temperature = stepTarget(s, field === 'warmer' ? 1 : -1)
-    if (temperature == null) return null
+  if (domain === 'climate' && ['warmer', 'cooler', 'temperature'].includes(field)) {
+    const temperature = field === 'temperature' ? value : stepTarget(s, field === 'warmer' ? 1 : -1)
+    if (temperature == null || temperature === valueFor(s, 'temperature')) return null
+    if (field === 'temperature' && !temperatures(s).includes(temperature)) return null
     return call(
       'set_temperature',
       { temperature },
@@ -115,4 +118,28 @@ export function command(s, field, value) {
     return call('set_fan_mode', { fan_mode: value }, equals)
   if (domain === 'select' && field === 'option') return call('select_option', { option: value }, equals)
   return null
+}
+
+// 可选温度以设备报告的范围及步进为准。未上报可靠边界时不给出可选值。
+export function temperatures(s) {
+  const a = s?.attributes
+  if (!s?.entity_id?.startsWith('climate.') || !['heat', 'cool', 'heat_cool'].includes(s.state))
+    return []
+  const min = number(a.min_temp), max = number(a.max_temp), step = number(a.target_temp_step)
+  if (min == null || max == null || !step || step < 0 || max <= min || number(a.temperature) == null)
+    return []
+  const count = Math.floor((max - min) / step + 1e-6) + 1
+  return count <= 200 ? Array.from({ length: count }, (_, i) => +(min + i * step).toFixed(2)) : []
+}
+
+export function litLamps(cards, lampIds, meters, states) {
+  const seen = new Set()
+  return cards.filter(({ entity, guard }) => {
+    if (!lampIds.has(entity) || guard || meters[entity] || seen.has(entity)) return false
+    const s = states[entity]
+    if (s?.entity_id !== entity || s.state !== 'on' || !/^(light|switch)\./.test(entity))
+      return false
+    seen.add(entity)
+    return true
+  })
 }

@@ -728,6 +728,120 @@ button[aria-busy=true]{cursor:progress}
   .ct-readings strong{font-size:var(--label)}
   .ct-lock,.ct-dialog small{font-size:12px}
 }
+/* 首页优先直接控制，手机底栏已包含页面导航。 */
+.home-top .hero{min-height:150px}
+.home-top .hero-copy{display:flex;align-items:center;gap:clamp(28px,6cqw,100px);padding-block:16px}
+.home-top .greeting{font-size:clamp(23px,2.45cqw,34px);line-height:1.15}
+.home-top .assistant{margin:0}
+.home-primary{display:grid;gap:var(--gutter);grid-template-columns:repeat(2,minmax(0,1fr));margin-top:var(--gutter);align-items:start}
+.home-stack{min-width:0;display:flex;flex-direction:column;gap:var(--gutter)}
+.home-primary .display-panel{margin:0;gap:var(--space-2)}
+.home-primary .display-hint{display:none}
+.home-primary .display-art{width:76px}
+.home-primary .display-action{min-width:76px;padding:0 var(--space-2)}
+.home-primary .panel:not(.display-panel){padding-top:var(--space-2)}
+.home-primary .title{min-height:var(--hit);margin-bottom:var(--space-1)}
+.lit-count{margin-right:auto}
+.ac-summary{color:var(--sub);font-size:var(--caption)}
+.lights-off{gap:var(--space-1);padding:0 var(--space-2);border-radius:var(--radius-sm)}
+.lights-off:disabled{color:var(--sub)}
+.home-primary .controls{container-type:inline-size}
+.home-primary .climate{grid-column:1/-1}
+.home-primary .ctrl-main{flex-wrap:nowrap}
+.home-primary .ac-top .ctrl-main{gap:6px}
+.home-primary .ctrl-main small{font-size:12px}
+.home-primary .lamp-switch{min-height:64px}
+.home-primary .lamp-switch small{font-size:var(--caption)}
+.home-primary .controls .direct-lamp{grid-column:auto}
+.home-lamps .controls>.direct-lamp:last-child:nth-child(odd){grid-column:1/-1}
+@container(max-width:900px){
+  .home-primary .ac-top .ctrl-main>i{display:none}
+}
+@container(max-width:720px){
+  .home-top .shortcuts{display:none}
+  .home-top .hero{min-height:84px}
+  .home-top .date{display:none}
+  .home-top .hero-copy{width:100%;justify-content:space-between;gap:var(--space-2);padding:10px 16px 4px}
+  .home-top .greeting{font-size:21px;margin:5px 0 0}
+  .home-top .assistant{width:105px;flex:none}
+  .home-top .hero-copy .welcome{min-width:0;overflow-wrap:anywhere}
+  .home-top .assistant .native:empty{min-height:40px}
+  .home-primary{grid-template-columns:1fr;gap:var(--space-2);margin-top:var(--space-2)}
+  .home-stack{gap:var(--space-2)}
+  .home-primary .display-panel{order:-1;padding-block:6px}
+  .home-primary .display-art{width:56px}
+  .home-primary .panel:not(.display-panel){padding:2px 10px 10px}
+  .home-primary .title{margin:0 3px}
+  .home-primary .lamp-switch{min-height:52px}
+  .home-primary .ctrl-main{min-height:var(--hit)}
+  .home-primary .ac-top .ctrl-main{padding:4px}
+  .home-primary .controls{gap:6px}
+  .home-primary .ac-top{gap:4px}
+  .home-primary .ctrl.climate{padding-block:2px}
+  .home-primary .ac-top .ctrl-main>i{display:grid}
+}
+.ctrl.direct-lamp{display:flex;gap:0;padding:0;align-items:stretch;min-height:0}
+.lamp-switch,.lamp-more{display:flex;align-items:center;min-height:var(--hit);border-radius:var(--radius-md)}
+.lamp-switch{flex:1;gap:var(--space-2);padding:6px 2px 6px 10px;min-height:60px}
+.lamp-switch span{overflow-wrap:anywhere;line-height:1.25;min-width:0}
+.lamp-switch b{display:block;font-size:var(--label)}
+.lamp-switch small{font-size:12px}
+.lamp-switch[aria-busy=true] i{animation:pulse .75s ease-in-out infinite alternate}
+.lamp-more{position:relative;flex:none;justify-content:center;width:var(--hit);color:var(--sub)}
+.lamp-more:before{content:"";position:absolute;left:0;height:22px;border-left:1px solid var(--rule)}
+.lamp-more ha-icon{--mdc-icon-size:19px}
+@media(hover:hover){
+  .lamp-switch:not(:disabled):hover,.lamp-more:hover,.lights-off:not(:disabled):hover,.room-tabs button:hover{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+}
+@container(max-width:355px){
+  .controls .lamp-switch{padding-left:7px;gap:5px}
+  .controls .lamp-switch i{width:25px;height:28px}
+  .controls .lamp-switch b{font-size:var(--caption)}
+  .controls .lamp-more{width:44px}
+}
+@container(max-width:306px){
+  .controls .lamp-switch{padding-left:4px;gap:3px}
+  .controls .lamp-switch i{width:20px;height:22px;background:none;box-shadow:none}
+  .controls .lamp-switch i ha-icon{--mdc-icon-size:16px}
+  .controls .lamp-switch[aria-checked=true] i{color:var(--gold)}
+  .home-primary .ac-top .ctrl-main>i{display:none}
+  .controls .lamp-switch[aria-checked=true]{color:var(--gold)}
+}
+.room-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);margin-bottom:var(--gutter)}
+.room-tabs button{display:grid;place-items:center;min-height:var(--hit);min-width:44px;padding:0 var(--space-4);
+  font-weight:600;font-size:var(--label);color:var(--sub);background:var(--panel);border-radius:var(--radius-md)}
+.room-tabs button[aria-pressed=true]{background:var(--solid);color:#fff}
+.room-list .room-panel[hidden],.ac-fan[hidden],.ac-tools:not(:has(> :not([hidden]))){display:none}
+.room-list.one-room{grid-template-columns:minmax(0,1fr)}
+.room-list.one-room .room-panel{grid-column:1/-1}
+@container(min-width:721px){
+  .one-room .room-panel{display:grid;grid-template-columns:minmax(240px,1fr) minmax(350px,1.45fr)}
+  .one-room .room-panel .room{min-height:200px;align-items:flex-start}
+  .one-room .room-panel .art{width:50%;max-width:240px}
+  .one-room .room-devices{align-content:center}
+  .one-room .room-panel.kitchen .room-devices{grid-template-columns:1fr;grid-template-rows:auto auto}
+  .one-room .kitchen .ctrl-main{flex-direction:row}
+}
+@container(max-width:720px){
+  .room-tabs{position:sticky;top:-12px;z-index:2;background:var(--paper);padding:6px 0;margin:-6px 0 6px;gap:3px}
+  .room-tabs button{flex:1 0 auto;padding:0 3px;font-size:var(--caption);border-radius:var(--radius-sm)}
+  .room-list .room-panel{scroll-margin-top:70px}
+}
+@container(max-width:365px){
+  .room-tabs button{flex-basis:22%}
+}
+.ac-setpoint{padding:0 8px;justify-content:center;font-size:var(--body);font-weight:650}
+.temperatures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-1)}
+.temperatures .pick{padding:0;justify-content:center;margin:0;gap:2px;font-variant-numeric:tabular-nums}
+.temperatures .pick[aria-pressed=true]{background:var(--solid);color:white}
+.temperatures .tick{display:none}
+@media(min-width:651px){.picker-dialog:has(.temperatures){width:310px}}
+.kitchen-top{margin-bottom:var(--gutter);align-items:start}
+.kitchen-top .fridge{margin-bottom:0}
+@container(min-width:721px) and (max-width:1020px){
+  .kitchen-top .cold-modes .mode,.kitchen-top .setpoint{flex-direction:column;gap:0}
+  .kitchen-top .mode{padding-inline:2px}
+}
 @media (forced-colors:active){
   .toggle i,.choice,.sample,.mode,.pick[aria-pressed=true]{border:1px solid ButtonText}
   .toggle i:after{background:ButtonText}

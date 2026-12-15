@@ -15,7 +15,7 @@ import {
   trend,
   unavailable,
 } from './metrics.js'
-import { command, displayState, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
+import { command, displayState, litLamps, optionLabel, optionsFor, stepTarget, valueFor } from './controls.js'
 import { style } from './style.js'
 
 const esc = (text) =>
@@ -69,6 +69,8 @@ class FengPanel extends HTMLElement {
       }
     }
     this.busy = new Set()
+    this.adjusting = new Map()
+    this.sentTemperatures = new Map()
   }
   setConfig(config) {
     if (!Object.hasOwn(pages, config.path)) throw Error('未知面板')
@@ -122,7 +124,10 @@ class FengPanel extends HTMLElement {
     window.addEventListener('location-changed', this.onRoomRoute)
     if (this.config?.path === 'rooms') this.onRoomRoute()
     this.clock = setInterval(this.refresh, 30000)
-    if (this.config && this.hass) this.refresh()
+    if (this.config && this.hass) {
+      this.refresh()
+      this.restorePosition()
+    }
   }
   disconnectedCallback() {
     document.removeEventListener('visibilitychange', this.refresh)
@@ -130,9 +135,11 @@ class FengPanel extends HTMLElement {
     window.removeEventListener('popstate', this.onRoomRoute)
     window.removeEventListener('location-changed', this.onRoomRoute)
     cancelAnimationFrame(this.roomFrame)
+    cancelAnimationFrame(this.restoreFrame)
     this.root.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close())
     clearInterval(this.clock)
     clearTimeout(this.hideMessage)
+    this.clearAdjustments()
   }
   fire(name, detail) {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }))
@@ -152,6 +159,15 @@ class FengPanel extends HTMLElement {
       return
     }
     const { do: op, key } = btn.dataset
+    if (op === 'room-filter') return this.selectRoom(key)
+    if (op === 'lights-off') return this.lightsOff(btn)
+    if (op === 'go' && key === this.config.path && btn.closest('nav')) {
+      if (key === 'rooms') this.selectRoom('')
+      this.root.querySelector('.wrap').scrollTo({ top: 0 })
+      history.replaceState({ ...history.state, fengScroll: null }, '')
+      return
+    }
+    if (op === 'warmer' || op === 'cooler') return this.adjust(btn)
     if (op === 'containers') return openContainers(this, btn, key)
     if (op === 'copy-game' && key === this.config.minecraft?.address) {
       try {
@@ -181,11 +197,25 @@ class FengPanel extends HTMLElement {
       return
     }
     if (op === 'choice') {
-      return openPicker(btn, this.hass.states[key], (value) => this.operate(btn, value))
+      const original = this.hass.states[key]
+      const field = btn.dataset.field
+      return openPicker(btn, original, (value) => {
+        const current = this.hass.states[key]
+        if (!current || current.state !== original.state ||
+            valueFor(current, field) !== valueFor(original, field) ||
+            !command(current, field, value)) return this.notice('设备状态已变化，请重新选择')
+        return this.operate(btn, value)
+      })
     }
     if (op === 'fridge') return this.root.querySelector('.fridge-dialog').showModal()
     if (op === 'close' || op === 'info' || op === 'go') btn.closest('dialog')?.close()
     if (op === 'go') {
+      // 仅记录当前历史项。主动切换底栏创建的新页面从顶部开始。
+      const wrap = this.root.querySelector('.wrap')
+      if (wrap.scrollHeight > wrap.clientHeight) {
+        const position = { path: this.config.path, top: wrap.scrollTop, link: key }
+        history.replaceState({ ...history.state, fengScroll: position }, '')
+      }
       if (
         this.config.preview &&
         this.dispatchEvent(new CustomEvent('preview-go', { detail: key, cancelable: true })) ===
@@ -214,7 +244,7 @@ class FengPanel extends HTMLElement {
         localStorage.setItem('feng-home-' + op, key)
       } catch {}
       this.sync(true)
-    } else if (op === 'power' || op === 'warmer' || op === 'cooler') {
+    } else if (op === 'power') {
       await this.operate(btn)
     }
   }
@@ -223,13 +253,48 @@ class FengPanel extends HTMLElement {
     if (!meter || unavailable(this.raw(meter))) return ''
     return this.fmt(meter)
   }
-  async operate(btn, value) {
-    const { key, do: op, label, guard } = btn.dataset
-    if (this.busy.has(key) || btn.disabled) return
+  clearAdjustments() {
+    for (const { timer } of this.adjusting.values()) clearTimeout(timer)
+    this.adjusting.clear()
+  }
+  adjust(btn) {
+    const { key, do: op } = btn.dataset
+    const state = this.hass.states[key]
+    const draft = this.adjusting.get(key)
+    if (btn.disabled || this.busy.has(key)) return
+    const next = stepTarget(state, op === 'warmer' ? 1 : -1, draft?.target)
+    if (next == null) return
+    const temperature = valueFor(state, 'temperature')
+    clearTimeout(draft?.timer)
+    this.adjusting.delete(key)
+    if (draft && (draft.mode !== state.state || draft.original !== temperature)) {
+      this.notice('温度或模式已变化，请重新调节')
+    } else if (next !== temperature) {
+      // 快速连点仅预览最终温度，停止连点后再核对模式、原值和设备步进。
+      const timer = setTimeout(() => {
+        this.adjusting.delete(key)
+        const live = this.hass.states[key]
+        if (!btn.isConnected || !initialized() || state.state !== live?.state ||
+            valueFor(live, 'temperature') !== temperature || !command(live, 'temperature', next)) {
+          this.sync(true)
+          return this.notice('温度未提交，请核对设备状态')
+        }
+        this.operate(btn, next, 'temperature')
+      }, 360)
+      this.adjusting.set(key, { mode: state.state, original: temperature, target: next, timer })
+    }
+    this.sync(true)
+  }
+  async operate(btn, value, field) {
+    const { key, do: op, guard } = btn.dataset
+    const room = btn.closest('[data-room]')?.getAttribute('aria-label')
+    const name = btn.dataset.label || '设备'
+    const label = room && !name.startsWith(room) ? room + name : name
+    if (this.busy.has(key) || this.adjusting.has(key) || (!field && btn.disabled)) return
     const read = () => this.hass.states[key]
-    const request = command(read(), btn.dataset.field || op, value)
+    const request = command(read(), field || btn.dataset.field || op, value)
     if (!request) return this.sync(true)
-    const { domain, service, data, matches } = request
+    const { service } = request
     const guardOff = guard && service === 'turn_off'
     const guardChoice = value === 'OFF' || (guard === 'record' && btn.dataset.field === 'option')
     if (guardOff || guardChoice) {
@@ -254,34 +319,78 @@ class FengPanel extends HTMLElement {
         return this.notice('设备状态已变化，请重新选择')
       }
     }
+    return this.sendRequest(key, label, request)
+  }
+  async sendRequest(key, label, request, grouped = false) {
+    const read = () => this.hass.states[key]
+    const { domain, service, data, matches } = request
     this.busy.add(key)
+    if (service === 'set_temperature') this.sentTemperatures.set(key, data.temperature)
     this.sync(true)
+    const until = Date.now() + 6000
+    let timer
     try {
-      await this.hass.callService(domain, service, data)
-      for (let i = 0; i < 24 && !(read() && matches(read())); i++)
-        await new Promise((resolve) => setTimeout(resolve, 250))
-      if (!read() || !matches(read())) this.notice(label + '尚未确认，请检查设备状态')
+      const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 6000) })
+      await Promise.race([this.hass.callService(domain, service, data), timeout])
+      while (Date.now() < until && read() && !matches(read()))
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      if (read() && matches(read())) return true
+      if (!grouped) this.notice(label + '尚未确认，请检查设备状态')
+      return false
     } catch {
-      this.notice(label + '操作失败，请检查设备连接')
+      if (!grouped) this.notice(label + '操作失败，请检查设备连接')
+      return false
     } finally {
+      clearTimeout(timer)
       this.busy.delete(key)
+      this.sentTemperatures.delete(key)
       this.sync(true)
     }
   }
-  power(id, name, guard = '') {
+  activeLights() {
+    const cards = this.config.path === 'overview' ? this.config.lights
+      : this.config.groups.flatMap((g) => g.items)
+    return litLamps(cards, this.lamps, this.meters, this.hass.states)
+  }
+  allOffButton() {
+    return action('lights-off', '', icon('lightbulb-group-off-outline') + '<span>全关</span>',
+      'link lights-off', 'aria-label="关闭亮着的灯" ' + this.bind([...this.lamps], (el) => {
+        const active = this.activeLights()
+        el.disabled = !active.length || active.some((card) => this.busy.has(card.entity))
+      }))
+  }
+  async lightsOff(btn) {
+    const lights = this.activeLights()
+    if (!lights.length || btn.disabled) return
+    const labels = lights.map((c) => c.name || c.primary || c.entity)
+    const yes = await confirmDevice(btn, '关闭这 ' + lights.length + ' 盏灯？', labels.join('、'), '确认关闭')
+    if (!yes) return
+    const current = this.activeLights()
+    if (lights.length !== current.length ||
+        lights.some(({ entity }, i) => entity !== current[i].entity || this.busy.has(entity)))
+      return this.notice('亮灯情况已变化，请重新确认')
+    const requests = lights.map((c) => command(this.hass.states[c.entity], 'power'))
+    if (!requests.every((r) => r?.service === 'turn_off')) return
+    const results = await Promise.all(
+      requests.map((r, i) => this.sendRequest(lights[i].entity, labels[i], r, true)),
+    )
+    const failed = labels.filter((_, i) => !results[i])
+    this.notice(failed.length ? '未确认关闭 · ' + failed.join('、') : '已关闭 ' + lights.length + ' 盏灯')
+  }
+  power(id, name, guard = '', face = '') {
     const attr = this.bind(id, (el) => {
       const state = this.raw(id)
       const ready =
         !unavailable(state) && (id.startsWith('climate.') || ['on', 'off'].includes(state))
       el.setAttribute('aria-checked', String(ready && state !== 'off'))
       el.setAttribute('aria-busy', String(this.busy.has(id)))
-      el.disabled = this.busy.has(id) || !ready
+      el.disabled = this.busy.has(id) || this.adjusting.has(id) || !ready
     })
     return action(
       'power',
       id,
-      '<i></i>',
-      'toggle',
+      face || '<i></i>',
+      face ? 'lamp-switch' : 'toggle',
       `role="switch" aria-label="${esc(name)}开关" data-label="${esc(name)}" data-guard="${esc(guard)}" ${attr}`,
     )
   }
@@ -290,9 +399,11 @@ class FengPanel extends HTMLElement {
       const s = this.hass.states[id],
         options = optionsFor(s, field),
         active = valueFor(s, field)
-      const current = options.includes(active) ? optionLabel(active) : this.fmt(id)
+      const current = field === 'temperature'
+        ? (this.adjusting.get(id)?.target ?? this.sentTemperatures.get(id) ?? active ?? '—') + '°C'
+        : options.includes(active) ? optionLabel(active) : this.fmt(id)
       el.disabled =
-        this.busy.has(id) ||
+        this.busy.has(id) || this.adjusting.has(id) ||
         unavailable(s?.state) ||
         !options.some((v) => field !== 'mode' || v !== 'off') ||
         (field === 'fan' && s.state === 'off')
@@ -308,19 +419,31 @@ class FengPanel extends HTMLElement {
       'choice',
       id,
       '<span></span>' + icon('chevron-down'),
-      'choice',
+      field === 'temperature' ? 'choice ac-setpoint' : 'choice',
       `aria-haspopup="dialog" aria-expanded="false" data-field="${field}" data-label="${esc(name)}" data-guard="${esc(guard)}" ${attr}`,
     )
   }
+  selectRoom(key) {
+    const url = new URL(location.href)
+    if (key) url.searchParams.set('room', key)
+    else url.searchParams.delete('room')
+    // 切房间不堆积历史记录，返回键能直接回到进来时的页面。
+    history.replaceState({ ...history.state, fengScroll: null }, '', url)
+    this.locateRoom()
+    const wrap = this.root.querySelector('.wrap')
+    wrap.scrollTop = 0
+    if (wrap.getBoundingClientRect().top < 0) wrap.scrollIntoView({ block: 'start' })
+  }
   locateRoom() {
-    if (this.config?.path !== 'rooms') return
+    const list = this.root.querySelector('.room-list')
+    if (!list) return
     const index = new URLSearchParams(location.search).get('room')
-    const panels = this.root.querySelectorAll('[data-room]')
-    for (const panel of panels) {
-      const current = index === panel.dataset.room
-      panel.classList.toggle('selected-room', current)
-      if (current) panel.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
+    const panels = [...list.querySelectorAll('[data-room]')]
+    const active = panels.find((panel) => panel.dataset.room === index)
+    list.classList.toggle('one-room', !!active)
+    for (const panel of panels) panel.hidden = !!active && panel !== active
+    for (const button of this.root.querySelectorAll('[data-do=room-filter]'))
+      button.setAttribute('aria-pressed', String(button.dataset.key === (active?.dataset.room || '')))
   }
   raw(id) {
     return this.hass.states[id]?.state
@@ -468,6 +591,7 @@ class FengPanel extends HTMLElement {
     </dialog>`
   }
   render() {
+    this.clearAdjustments()
     this.root.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close())
     this.effects = []
     this.nativeConfigs = []
@@ -521,7 +645,25 @@ class FengPanel extends HTMLElement {
     if (this.plot) this.plot.el = this.root.querySelector('.plot')
     this.sync(true)
     this.attachCards()
-    if (path === 'rooms') this.onRoomRoute()
+    if (path === 'rooms') this.locateRoom()
+    this.restorePosition()
+  }
+  // HA 返回上一页时可能复用同一个卡片实例，只触发重新挂载。
+  restorePosition() {
+    const path = this.config.path
+    cancelAnimationFrame(this.restoreFrame)
+    const position = history.state?.fengScroll
+    if (position?.path === path && position.top > 0) {
+      this.restoreFrame = requestAnimationFrame(() => {
+        const wrap = this.root.querySelector('.wrap')
+        if (!wrap || !this.isConnected) return
+        wrap.scrollTop = position.top
+        const target = [...wrap.querySelectorAll('[data-do=go]')].find(
+          (el) => el.dataset.key === position.link && el.offsetWidth,
+        )
+        target?.focus({ preventScroll: true })
+      })
+    }
   }
   freshness() {
     const id = this.metricPrefix + 'telemetry'
@@ -727,12 +869,14 @@ class FengPanel extends HTMLElement {
       el.classList.toggle('cool', ['cool', 'dry', 'fan_only', 'auto'].includes(state))
       el.classList.toggle('unready', unavailable(state))
       el.querySelector('.ac-tools').hidden = unavailable(state) || state === 'off'
+      el.querySelector('.ac-fan').hidden = !optionsFor(this.hass.states[id], 'fan').length
       el.querySelector('.ac-adjust').hidden =
         !['cool', 'heat', 'heat_cool'].includes(state) ||
         number(this.hass.states[id]?.attributes.temperature) == null
     })
     const detail = this.text(id, () => {
       if (this.busy.has(id)) return '等待确认'
+      if (this.adjusting.has(id)) return '正在调温…'
       if (unavailable(this.raw(id))) return this.fmt(id)
       const a = this.hass.states[id].attributes
       if (this.raw(id) === 'off')
@@ -749,10 +893,10 @@ class FengPanel extends HTMLElement {
         'ac-step',
         `aria-label="${esc(name + label)}" data-label="${esc(name)}" ${this.bind(id, (el) => {
           el.disabled =
-            this.busy.has(id) || stepTarget(this.hass.states[id], dir === 'warmer' ? 1 : -1) == null
+            this.busy.has(id) || stepTarget(this.hass.states[id], dir === 'warmer' ? 1 : -1, this.adjusting.get(id)?.target) == null
         })}`,
       )
-    const temp = this.text(id, () => (this.hass.states[id]?.attributes.temperature ?? '—') + '°C')
+    const temp = this.choice(id, name + '设定温度', 'temperature')
     return `<div class="ctrl climate" ${tag}><div class="ac-top">
       ${info(id, `<i>${icon(card.icon || 'air-conditioner')}</i><div><b>${esc(name)}</b><small>${detail}</small></div>`, 'ctrl-main')}
       ${this.choice(id, name + '模式', 'mode')}${this.power(id, name)}
@@ -772,6 +916,8 @@ class FengPanel extends HTMLElement {
       domain === 'automation' ? 'automation' : card.guard || (this.meters[id] ? 'socket' : '')
     const detail = this.text([id, this.meters[id]], () => {
       if (this.busy.has(id)) return '等待确认'
+      if (light && this.raw(id) === 'on') return '已开启'
+      if (light && this.raw(id) === 'off') return '已关闭'
       if (pick && !unavailable(this.raw(id))) return ''
       const watts = this.powerReading(id)
       if (watts && this.raw(id) === 'on') return watts
@@ -794,6 +940,11 @@ class FengPanel extends HTMLElement {
       el.classList.toggle('lit', state === 'on' && light)
       el.classList.toggle('unready', unavailable(state))
     })
+    if (light && toggle && !guard) {
+      const face = `<i>${icon('power')}</i><span><b>${esc(name)}</b><small>${detail}</small></span>`
+      const more = info(id, icon('dots-horizontal'), 'lamp-more', `aria-label="${esc(name)}详情"`)
+      return `<div class="ctrl lamp direct-lamp" ${mark}>${this.power(id, name, '', face)}${more}</div>`
+    }
     const input = pick
       ? this.choice(id, name, 'option', guard)
       : toggle
@@ -997,8 +1148,8 @@ class FengPanel extends HTMLElement {
       )
     })
     const hero = `<div class="hero">${landscape()}<div class="hero-copy">
-      <div class="date">${date}</div><div class="greeting">${greet}</div>
-      ${info(weather, icon('weather-partly-cloudy') + forecast, 'weather')}
+      <div class="welcome"><div class="date">${date}</div><div class="greeting">${greet}</div>
+      ${info(weather, icon('weather-partly-cloudy') + forecast, 'weather')}</div>
       <div class="assistant">${this.native({ type: 'button', name: '家庭助手', show_icon: false, tap_action: assist })}</div>
     </div></div>`
     const quick = (to, label, detail) =>
@@ -1016,7 +1167,7 @@ class FengPanel extends HTMLElement {
     )
     const link = (to, label = '全部') => go(to, label + icon('chevron-right'), 'link')
     const shortcuts =
-      quick('lights', '灯光', summary) +
+      quick('lights', '灯光', this.text(lightIds, () => lightIds.length + ' 盏灯')) +
       quick(
         'camera',
         '厨房画面',
@@ -1038,14 +1189,27 @@ class FengPanel extends HTMLElement {
         '<div class="controls">' + cards.map((c) => this.control(c)).join('') + '</div>',
       )
     const backupCard = { name: '最近备份', entity: backup, icon: 'backup-restore' }
-    return `${hero}<div class="shortcuts">${shortcuts}</div>${this.displayPanel()}
+    const lamps = box(
+      title('灯光', 'lightbulb-group-outline', '<small class="lit-count">' + summary + '</small>' + this.allOffButton()),
+      '<div class="controls">' + lights.map((card) => this.control(card)).join('') + '</div>',
+      'home-lamps',
+    )
+    const air = box(
+      title('空调', 'air-conditioner', this.text(climate.map((c) => c.entity), () => {
+        const modes = climate.map((c) => this.raw(c.entity))
+        const active = modes.filter((mode) => !unavailable(mode) && mode !== 'off').length
+        return active ? active + ' 台开启' : modes.some(unavailable) ? '部分状态未知' : '全部已关'
+      }, 'ac-summary')),
+      '<div class="controls">' + climate.map((card) => this.control(card)).join('') + '</div>',
+      'home-ac',
+    )
+    return `<div class="home-top">${hero}<div class="shortcuts">${shortcuts}</div></div>
+      <div class="home-primary"><div class="home-stack">${lamps}${this.displayPanel()}</div>${air}</div>
       ${heading('房间', link('rooms', '查看全部'))}
       <div class="grid room-grid">${rooms.map((r) => this.roomHeader(r, false)).join('')}</div>
       ${this.refrigerator('compact')}
-      ${heading('常用控制')}
+      ${heading('家庭动态')}
       <div class="split">
-        ${devices('灯光', 'lightbulb-group-outline', lights, 'lights')}
-        ${devices('空调', 'air-conditioner', climate, 'rooms')}
         ${devices('门窗与活动', 'door', activity)}
         ${devices('主机与备份', 'server-network', [...system.map((c) => ({ ...c, name: c.primary })), backupCard], 'ops')}
       </div>`
@@ -1066,8 +1230,10 @@ class FengPanel extends HTMLElement {
         html: `<section class="${cls}" data-room="${esc(r.index)}" aria-label="${esc(r.title)}">${content}</section>`,
       }
     })
+    const filter = (key, text) => action('room-filter', key, esc(text), '', 'aria-pressed="false"')
+    const tabs = filter('', '全部') + this.config.rooms.map((r) => filter(r.index, r.title)).join('')
     return (
-      '<div class="room-list">' +
+      '<div class="room-tabs" role="group" aria-label="选择房间">' + tabs + '</div><div class="room-list">' +
       rooms
         .sort((a, b) => Number(b.large) - Number(a.large))
         .map((r) => r.html)
@@ -1190,7 +1356,7 @@ class FengPanel extends HTMLElement {
     })
     return (
       box(
-        title('灯具', 'lightbulb-group-outline', status),
+        title('灯具', 'lightbulb-group-outline', '<small class="lit-count">' + status + '</small>' + this.allOffButton()),
         `<div class="lighting">${fixtures.map((c) => this.control(c)).join('')}</div>`,
       ) +
       this.displayPanel() +
@@ -1264,12 +1430,13 @@ class FengPanel extends HTMLElement {
       <div class="split">${this.config.groups.map((g) => this.section(g)).join('')}</div>`
   }
   camera() {
-    return (
-      this.refrigerator() +
-      '<div class="split camera">' +
-      this.config.groups.map((g) => this.section(g)).join('') +
-      '</div>'
-    )
+    const live = this.config.groups.find((g) =>
+      g.items.some((item) => item.type === 'picture-entity' || item.type === 'picture-glance'))
+    const groups = this.config.groups.filter((g) => g !== live)
+    const top = live
+      ? '<div class="split kitchen-top">' + this.section(live) + this.refrigerator() + '</div>'
+      : this.refrigerator()
+    return top + '<div class="split camera">' + groups.map((g) => this.section(g)).join('') + '</div>'
   }
 }
 if (!customElements.get('feng-panel')) customElements.define('feng-panel', FengPanel)
