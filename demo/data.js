@@ -174,6 +174,39 @@ const game = {
 for (const [key, value] of Object.entries(game)) {
   add('sensor.demo_mc_' + key, value, key === 'telemetry' ? { slots: 8, version: 'Paper 26.3' } : {})
 }
+const sampled = Math.floor(Date.now() / 1000)
+const feed = {
+  ap: {
+    online: true, temp: 42.5, ping: 1.3, ram: 35, uptime: 113, load: 0.07,
+    wifi24: { channel: 11, width: 20, count: 7, busy: 16, signal: -52, weakest: -67, noise: -93, power: 18 },
+    wifi5: { channel: 44, width: 80, count: 4, busy: 6.4, signal: -47.2, weakest: -56, noise: -90, power: 20 },
+  },
+  pc: {
+    online: true, cpu: 28, gpu: 41, temperature: 46, gpu_temp: 52, ram: 68.3, disk: 306.2,
+    uptime: 5.7, load: 0.3, vram: 3.6, vram_size: 12, gpu_name: '演示显卡', ssd: 38,
+    link: 2500, ram_size: 32, down: 18.6, up: 2.1,
+    screens: ['DP-1', 'DP-2', 'HDMI-1'].map((port) => ({ port, width: 2560, height: 1440, hz: 120 })),
+  },
+}
+for (const [key, n] of [['day', 8], ['week', 4], ['month', 18]]) {
+  const series = Array.from({ length: n }, (_, i) => {
+    const label = key === 'day' ? '0' + i + ' 时' : '04/' + String(19 - n + i).padStart(2, '0')
+    const bytes = (i % 5 + 1) * (key === 'day' ? 2 ** 28 : 2 ** 31)
+    return [label, bytes, bytes / 8, i || key !== 'month' ? bytes / 4 : null, i || key !== 'month' ? bytes / 32 : null]
+  })
+  feed[key] = { series }
+  for (const [src, start] of [['wan', 1], ['proxy', 3]]) {
+    const sum = (i) => series.reduce((total, row) => total + (row[i] ?? 0), 0)
+    const since = key === 'month' && src === 'proxy' ? '04/02 00:00' : ''
+    feed[key][src] = { rx: sum(start), tx: sum(start + 1), since, last: sampled }
+    for (const dir of ['rx', 'tx'])
+      add(`sensor.demo_${key}_${src}_${dir}`, feed[key][src][dir], { unit_of_measurement: 'B' })
+  }
+}
+for (const [key, items] of Object.entries({ pc: feed.pc, ap: feed.ap, ap_24: feed.ap.wifi24, ap_5: feed.ap.wifi5 }))
+  for (const [field, value] of Object.entries(items))
+    if (typeof value === 'number') add('sensor.demo_' + key + '_' + field, value)
+add('sensor.demo_ops', sampled, feed)
 const displayControls = {
   sensor: add('sensor.desk_displays', 'on', { screens: 3, lit: 3 }),
   button: add('button.desk_blank', 'unknown'),
@@ -264,6 +297,8 @@ export const views = {
   },
   batteries: { batteries },
   ops: {
+    operations: { prefix: 'sensor.demo_' },
+    display: displayControls,
     minecraft: { prefix: 'sensor.demo_mc_', address: 'play.example.org' },
     hostName: '家庭服务器',
     hostDescription: '演示主机',

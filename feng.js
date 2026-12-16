@@ -5,6 +5,12 @@ import { palettes } from './tokens.js'
 import { openPicker, confirmDevice } from './picker.js'
 import { scene, landscape, displayArt } from './art.js'
 import {
+  amount,
+  duration,
+  flowHistory,
+  flowReading,
+  freshSample,
+  speed,
   clamp,
   display,
   gameMetric,
@@ -159,6 +165,10 @@ class FengPanel extends HTMLElement {
       return
     }
     const { do: op, key } = btn.dataset
+    if (op === 'period' && ['day', 'week', 'month'].includes(key)) {
+      this.period = key
+      return this.sync(true)
+    }
     if (op === 'room-filter') return this.selectRoom(key)
     if (op === 'lights-off') return this.lightsOff(btn)
     if (op === 'go' && key === this.config.path && btn.closest('nav')) {
@@ -743,6 +753,139 @@ class FengPanel extends HTMLElement {
     )
   }
 
+  usagePanel(prefix) {
+    const id = prefix + 'ops'
+    const periods = { day: '今日', week: '本周', month: '本月' }
+    const tabs = Object.entries(periods).map(([key, label]) =>
+      action('period', key, label, '', 'aria-pressed="false"'),
+    ).join('')
+    const group = (key, name) => {
+      const direction = (k, label) => info('', '<small>' + label + '</small><b></b>',
+        'flow-direction', 'data-flow="' + k + '"')
+      return `<div class="flow-group ${key}">
+        <div class="row"><b>${name}</b><strong></strong></div>
+        <div class="flow-pair">${direction('rx', '下载')}${direction('tx', '上传')}</div>
+        <small class="flow-note"></small></div>`
+    }
+    const bind = this.bind([id, ...Object.keys(periods).flatMap((p) =>
+      ['wan_rx', 'wan_tx', 'proxy_rx', 'proxy_tx'].map((suffix) => prefix + p + '_' + suffix),
+    )], (el) => {
+      const key = this.period || 'day'
+      const period = this.hass.states[id]?.attributes[key]
+      for (const btn of el.querySelectorAll('[data-do=period]'))
+        btn.setAttribute('aria-pressed', String(btn.dataset.key === key))
+      const format = (bytes) => bytes == null ? '—' : amount(bytes).join(' ')
+      for (const source of ['wan', 'proxy']) {
+        const root = el.querySelector('.' + source)
+        const data = flowReading(period?.[source])
+        root.querySelector('strong').textContent = format(data.total)
+        root.querySelector('.flow-note').textContent = data.note
+        for (const btn of root.querySelectorAll('[data-flow]')) {
+          const field = btn.dataset.flow
+          const sensor = prefix + key + '_' + source + '_' + field
+          btn.dataset.key = sensor
+          btn.disabled = !this.hass.states[sensor]
+          btn.querySelector('b').textContent = format(data[field])
+          btn.setAttribute('aria-label', periods[key] + (source === 'wan' ? '宽带' : '代理') + btn.textContent)
+        }
+      }
+      const heading = key === 'day' ? '分时明细' : '每日明细'
+      el.querySelector('summary span').textContent = heading
+      const rows = flowHistory(period?.series)
+      const peak = Math.max(1, ...rows.map((r) => r.wan || 0))
+      const table = el.querySelector('tbody')
+      table.innerHTML = rows.map(({ label, wan, proxy }) =>
+        `<tr><th scope="row">${esc(label)}</th><td style="--size:${clamp(100 * wan / peak)}%">${format(wan)}</td><td>${format(proxy)}</td></tr>`,
+      ).join('') || '<tr><td colspan="3">等待采集</td></tr>'
+    })
+    return `<section class="panel usage sky" ${bind}>
+      ${title('网络流量', 'wan', '<div class="periods" role="group" aria-label="统计周期">' + tabs + '</div>')}
+      <div class="flow-grid" aria-live="polite">${group('wan', '宽带合计')}${group('proxy', '代理估算')}</div>
+      <div class="flow-bottom"><small>代理含协议开销和测速，可能与账单不同。</small>
+      <details><summary><span></span>${icon('chevron-down')}</summary>
+      <table><thead><tr><th>时段</th><th>宽带合计</th><th>代理估算</th></tr></thead><tbody></tbody></table>
+      </details></div></section>`
+  }
+
+  equipment(prefix) {
+    const id = prefix + 'ops'
+    const fresh = () => freshSample(this.raw(id))
+    const read = (key) => {
+      const data = this.hass.states[id]?.attributes[key]
+      return fresh() && data?.online ? data : {}
+    }
+    const pc = () => read('pc'), ap = () => read('ap')
+    const value = (n, unit = '', digits = 1) =>
+      number(n) == null ? '—' : Number(Number(n).toFixed(digits)) + unit
+    const text = (reader) => this.text(id, reader)
+    const status = (key) => `<small class="feed-status" ${this.bind(id, (el) => {
+      const ok = read(key).online
+      el.textContent = ok ? '在线' : fresh() ? '采集离线' : '数据过期'
+      el.classList.toggle('problem', !ok)
+    })}></small>`
+    const line = (name, reader, sensor) => {
+      const html = '<span>' + name + '</span><b>' + text(reader) + '</b>'
+      return sensor ? info(prefix + sensor, html, 'row feed-row') : '<div class="row feed-row">' + html + '</div>'
+    }
+    const more = (label, rows) =>
+      `<details><summary>${label}${icon('chevron-down')}</summary>${rows}</details>`
+    const tile = (name, sensor, reader, note, level) =>
+      info(prefix + sensor, `<small>${name}</small><strong>${text(reader)}</strong>
+        <small>${text(note)}</small><span class="bar"><i ${this.bind(id, (el) => {
+          el.style.width = clamp(number(level()) || 0) + '%'
+        })}></i></span>`, 'feed-tile')
+    const band = (key, label) => {
+      const radio = () => ap()['wifi' + key] || {}
+      const sensor = 'ap_' + key + '_'
+      return `<div class="band">${tile(label, sensor + 'count',
+        () => value(radio().count, ' 台'),
+        () => radio().channel ? '信道 ' + radio().channel + ' · ' + value(radio().width, ' MHz') : '信道未知',
+        () => radio().busy)}
+        ${line('信道忙碌', () => value(radio().busy, '%'), sensor + 'busy')}
+        ${line('平均信号', () => value(radio().signal, ' dBm'), sensor + 'signal')}</div>`
+    }
+    const bands = ['24', '5'].map((key) => {
+      const radio = () => ap()['wifi' + key] || {}
+      const label = key === '24' ? '2.4 GHz' : '5 GHz'
+      return line(label + ' 最弱信号', () => value(radio().weakest, ' dBm')) +
+        line(label + ' 底噪', () => value(radio().noise, ' dBm')) +
+        line(label + ' 发射功率', () => value(radio().power, ' dBm'))
+    }).join('')
+    const uptime = (source) => () => number(source().uptime) == null ? '—' : duration(source().uptime)
+    const accessPoint = box(title('无线 AP', 'access-point', status('ap')),
+      `<div class="feed-grid">${band('24', '2.4 GHz')}${band('5', '5 GHz')}</div>` +
+      line('AP 延迟', () => value(ap().ping, ' ms', 2), 'ap_ping') +
+      line('芯片温度', () => value(ap().temp, ' °C'), 'ap_temp') +
+      more('无线与系统详情', line('运行时长', uptime(ap)) +
+        line('内存占用', () => value(ap().ram, '%'), 'ap_ram') +
+        line('1 分钟负载', () => value(ap().load, '', 2)) + bands), 'feed ap-feed')
+    const chip = (key, label, temp) => tile(label, 'pc_' + key,
+      () => value(pc()[key], '%'), () => value(pc()[temp], ' °C'), () => pc()[key])
+    const network = (key) => () => number(pc()[key]) == null ? '—' : speed(pc()[key]).join(' ')
+    const screens = `<div class="screen-list" ${this.bind(id, (el) => {
+      const list = pc().screens
+      el.innerHTML = Array.isArray(list) ? list.map((s) =>
+        `<div class="row feed-row"><span>${esc(s.port)}</span><b>${esc(s.width)}×${esc(s.height)} · ${esc(s.hz)} Hz</b></div>`,
+      ).join('') : ''
+    })}></div>`
+    const desktop = box(title('电脑', 'desktop-tower-monitor', status('pc')),
+      `<div class="feed-grid">${chip('cpu', 'CPU', 'temperature')}${chip('gpu', 'GPU', 'gpu_temp')}</div>` +
+      line('内存占用', () => value(pc().ram, '%'), 'pc_ram') +
+      line('磁盘可用', () => value(pc().disk, ' GiB'), 'pc_disk') +
+      this.displayPanel() +
+      more('硬件与显示详情', line('运行时长', uptime(pc)) +
+        line('1 分钟负载', () => value(pc().load, '', 2)) +
+        line('CPU 温度', () => value(pc().temperature, ' °C'), 'pc_temperature') +
+        line('GPU 温度', () => value(pc().gpu_temp, ' °C'), 'pc_gpu_temp') +
+        line('内存容量', () => value(pc().ram_size, ' GiB')) +
+        line('显卡', () => pc().gpu_name || '—') +
+        line('显存', () => pc().vram_size ? value(pc().vram) + ' / ' + value(pc().vram_size, ' GiB') : '—', 'pc_vram') +
+        line('硬盘温度', () => value(pc().ssd, ' °C'), 'pc_ssd') +
+        line('有线链路', () => value(pc().link, ' Mbit/s')) +
+        line('下载', network('down'), 'pc_down') + line('上传', network('up'), 'pc_up') + screens), 'feed pc-feed')
+    return `<div class="split equipment">${accessPoint}${desktop}</div>`
+  }
+
   ops() {
     const all = this.config.groups.flatMap((group) => group.items)
     const sensors = new Map(
@@ -843,10 +986,13 @@ class FengPanel extends HTMLElement {
           this.native(g.items.find((c) => c.type === 'history-graph')),
         ),
       )
+    const prefix = this.config.operations?.prefix
+    const extended = prefix ? this.usagePanel(prefix) + this.equipment(prefix) : ''
+    const latency = ['gateway_ms', 'internet_ms']
     const traffic = box(
-      title('今日流量与延迟', 'wan'),
+      title(prefix ? '网络质量' : '今日流量与延迟', 'wan'),
       '<div class="totals">' +
-        ['daily_rx', 'daily_tx', 'gateway_ms', 'internet_ms']
+        (prefix ? latency : ['daily_rx', 'daily_tx', ...latency])
           .map((k) => primary(k, display[k][1]))
           .join('') +
         '</div>' +
@@ -858,7 +1004,7 @@ class FengPanel extends HTMLElement {
       list([...sensors.keys()].filter((k) => k.startsWith('backup_'))),
       'primary-tone',
     )
-    return `${this.gamePanel()}<div class="machines">${host}${power}${router}</div><div class="split">${traffic}${backup}</div>
+    return `${this.gamePanel()}<div class="machines">${host}${power}${router}</div>${extended}<div class="split">${traffic}${backup}</div>
       ${heading('运行趋势')}<div class="grid charts">${graphs.join('')}</div>`
   }
   climate(card) {

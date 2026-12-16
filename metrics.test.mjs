@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import {
   amount,
   duration,
+  freshSample,
+  flowReading,
+  flowHistory,
   gameMetric,
   gameStatus,
   metric,
@@ -67,4 +70,18 @@ test('游戏服保留空服的零值，断线和过期独立显示', () => {
   assert.equal(gameMetric('mspt', '0.25'), '0.25 ms')
   assert.equal(gameMetric('mem', '1536'), '1.5 GiB')
   assert.equal(gameMetric('uptime', '3780'), '1 小时 3 分')
+})
+
+test('宽带与代理独立检查时效，空用量和采集缺口分别显示', () => {
+  assert.equal(freshSample('900', 1000), true)
+  assert.equal(freshSample(1006, 1000), false)
+  assert.equal(flowReading(null, 1000).total, undefined)
+  assert.equal(flowReading({ rx: null, tx: 1, last: 980 }, 1000).total, undefined)
+  assert.equal(flowReading({ rx: 5, tx: 6, last: 820 }, 1000).note, '采集已过期')
+  assert.equal(flowReading({ rx: 0, tx: 0, last: 821 }, 1000).total, 0)
+  assert.deepEqual(flowReading({ rx: 10, tx: 4, since: '04/02 13:00', gap: true, last: 990 }, 1000),
+    { total: 14, rx: 10, tx: 4, note: '自 04/02 13:00 · 部分时段缺数' })
+  assert.deepEqual(flowHistory([['01', 2, 1, null, null], ['02', 0, 0, 0, 0]]), [
+    { label: '02', wan: 0, proxy: 0 }, { label: '01', wan: 3, proxy: null },
+  ])
 })

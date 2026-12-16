@@ -43,7 +43,8 @@ try {
       screenshots ||
       (flowsOnly && /^(01|02|03|07|08|11|12)-/.test(file)) ||
       (screensOnly && file.includes('display')) ||
-      (gamesOnly && file.includes('server'))
+      (gamesOnly && file.includes('server')) ||
+      (process.argv.includes('--ops-shots') && file.includes('operations'))
     )
       await page.screenshot({ path: 'docs/' + file + '.png', animations: 'disabled' })
   }
@@ -311,6 +312,59 @@ try {
     assert.deepEqual(result, [1, '阅读灯开关', '餐厅阅读灯开关', '餐厅阅读灯开关'])
   }
   // 重置标签测试覆盖的 WebSocket 模拟实现。
+  await page.goto('http://preview.test/demo/index.html?page=ops')
+  // 切换周期只替换读数。推送时保留折叠状态和焦点，点击打开对应周期的实体。
+  for (const width of [320, 390, 1450]) {
+    await page.setViewportSize({ width, height: 844 })
+    await show('ops', width === 390 ? 'light' : 'dark')
+    const period = (key) => first(`[data-do=period][data-key=${key}]`)
+    const proxy = first('.proxy [data-flow=rx]')
+    await period('day').click()
+    assert.equal(await first('.usage summary span').textContent(), '分时明细')
+    await first('.usage summary').click()
+    for (const [key, rows] of [['week', 4], ['month', 18]]) {
+      await period(key).click()
+      assert.equal(await period(key).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.usage details[open] tbody tr').count(), rows)
+      assert.equal(await proxy.getAttribute('data-key'), 'sensor.demo_' + key + '_proxy_rx')
+    }
+    assert.equal(await page.locator('.usage tbody tr:last-child td:last-child').textContent(), '—')
+    assert.match(await first('.proxy .flow-note').textContent(), /自 04\/02/)
+    assert.equal(await first('.ap-feed .band strong').textContent(), '7 台')
+    await first('.usage summary').click()
+    await first('.usage').evaluate((el) => el.scrollIntoView({ block: 'start' }))
+    if (width === 1450) await shot('13-operations')
+    if (width === 390) await shot('14-operations')
+    await first('.ap-feed summary').click()
+    await first('.pc-feed summary').click()
+    assert.equal(await page.locator('.screen-list .feed-row').count(), 3)
+    assert.equal(await page.locator('.equipment [data-do=blank]').count(), 1)
+    assert.deepEqual(await page.locator('.equipment button,.equipment .feed-row,.usage button').evaluateAll(
+      (items) => items.filter((el) => el.scrollWidth > el.clientWidth + 2 ||
+        (el.tagName === 'BUTTON' && Math.min(el.offsetWidth, el.offsetHeight) < 44)).map((el) => el.className),
+    ), [])
+    await proxy.click()
+    assert.match(await first('main > .notice').textContent(), /模拟读数/)
+    await period('week').focus()
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel'), states = panel.hass.states
+      const old = states['sensor.demo_ops']
+      const attrs = { ...old.attributes, pc: { online: false } }
+      panel.hass = { ...panel.hass, states: { ...states, 'sensor.demo_ops': { ...old, attributes: attrs } } }
+    })
+    assert.equal(await first('.pc-feed .feed-status').textContent(), '采集离线')
+    assert.equal(await first('.pc-feed .feed-tile strong').textContent(), '—')
+    assert.equal(await first('.ap-feed .feed-status').textContent(), '在线')
+    assert.equal(await first('.pc-feed details').getAttribute('open'), '')
+    assert.equal(await period('week').evaluate((el) => el.matches(':focus')), true)
+    await page.goto('http://preview.test/demo/index.html?page=ops')
+  }
+  await page.evaluate(() => {
+    const panel = document.querySelector('feng-panel')
+    panel.setConfig({ ...panel.base, operations: undefined })
+  })
+  assert.equal(await page.locator('.equipment,.usage').count(), 0)
+  assert.match(await first('.split h2').textContent(), /今日流量与延迟/)
   await page.goto('http://preview.test/demo/index.html?page=ops')
   for (const width of [320, 390, 1450]) {
     await page.setViewportSize({ width, height: width === 320 ? 640 : 844 })

@@ -168,3 +168,25 @@ export function gameMetric(key, value, attrs = {}) {
       return String(decimal(n, 2))
   }
 }
+
+// 设备采集、宽带、代理分别有自己的时间戳。旧读数只用于历史，不用于在线判断。
+export function freshSample(timestamp, now = Date.now() / 1000) {
+  const t = number(timestamp)
+  return t != null && now >= t - 5 && now - t < 180
+}
+
+export function flowReading(row, now = Date.now() / 1000) {
+  const rx = number(row?.rx), tx = number(row?.tx)
+  if (rx == null || tx == null || rx < 0 || tx < 0) return { note: '等待采集' }
+  if (!freshSample(row.last, now)) return { note: '采集已过期' }
+  const note = [row.since && '自 ' + row.since, row.gap && '部分时段缺数'].filter(Boolean).join(' · ')
+  return { rx, tx, total: rx + tx, note }
+}
+
+export function flowHistory(series) {
+  const sum = (a, b) => [a, b].every((s) => Number.isFinite(s) && s >= 0) ? a + b : null
+  if (!Array.isArray(series)) return []
+  return series.filter(Array.isArray).map(([label, rx, tx, down, up]) => ({
+    label, wan: sum(rx, tx), proxy: sum(down, up),
+  })).reverse()
+}
