@@ -1,0 +1,17 @@
+[Unit]
+Description=FengHome New API quota totals
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/feng-containers/billing.py
+EnvironmentFile=/etc/feng-billing.conf
+StateDirectory=feng-billing
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=45
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict

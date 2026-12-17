@@ -13,12 +13,12 @@ async def _request(hass, connection, msg):
     data = {k: v for k, v in msg.items() if k != 'id'}
     data['type'] = msg['type'].split('/')[-1]
     try:
-        async with asyncio.timeout(170 if data['type'] == 'control' else 16):
+        async with asyncio.timeout(170 if data['type'] == 'control' else 25):
             reader, writer = await asyncio.open_unix_connection(
-                hass.config.path('.feng-containers.sock'), limit=256*1024
+                hass.config.path('.feng-containers.sock'), limit=1024*1024
             )
             try:
-                writer.write(json.dumps(data).encode() + b'\n')
+                writer.write(json.dumps(data, ensure_ascii=False).encode() + b'\n')
                 await writer.drain()
                 result = json.loads(await reader.readline())
             finally:
@@ -45,7 +45,15 @@ async def control_container(hass, connection, msg):
     await _request(hass, connection, msg)
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({'type': 'feng_containers/hermes', 'request': dict})
+@websocket_api.async_response
+async def hermes(hass, connection, msg):
+    await _request(hass, connection, msg)
+
+
 async def async_setup(hass, config):
+    websocket_api.async_register_command(hass, hermes)
     websocket_api.async_register_command(hass, list_containers)
     websocket_api.async_register_command(hass, control_container)
     return True

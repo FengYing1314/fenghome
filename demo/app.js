@@ -1,3 +1,4 @@
+import { demoHermes } from './hermes.js'
 import * as mdi from '../node_modules/@mdi/js/mdi.js'
 import '../feng.js'
 import { views, states } from './data.js'
@@ -147,7 +148,8 @@ panel.hass = {
     if (data.fan_mode) attributes.fan_mode = data.fan_mode
     panel.hass = { ...panel.hass, states: { ...panel.hass.states, [id]: { ...s, state, attributes } } }
   },
-  async callWS({ entity_ids, type, name, revision, operation }) {
+  async callWS({ entity_ids, type, name, revision, operation, request }) {
+    if (type === 'feng_containers/hermes') return demoHermes(request)
     if (type === 'feng_containers/list') return { items: structuredClone(services) }
     if (type === 'feng_containers/control') {
       const item = services.find((row) => row.name === name)

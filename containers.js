@@ -31,7 +31,7 @@ export function memorySize(bytes) {
   return mib >= 1024 ? (mib / 1024).toFixed(2) + ' GiB' : Math.round(mib) + ' MiB'
 }
 
-function uptime(seconds) {
+export function uptime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '—'
   const hours = Math.floor(seconds / 3600), mins = Math.floor(seconds / 60) % 60
   if (hours >= 24) return Math.floor(hours / 24) + ' 天 ' + hours % 24 + ' 小时'
@@ -48,7 +48,7 @@ function warning(item, op) {
 }
 
 const icon = (key) => '<ha-icon aria-hidden="true" icon="mdi:' + key + '"></ha-icon>'
-const glyphs = { home: 'home-assistant', game: 'cube-outline', camera: 'cctv' }
+const glyphs = { hermes: 'robot-outline', home: 'home-assistant', game: 'cube-outline', camera: 'cctv' }
 const find = (el, selector) => el.querySelector(selector)
 
 function row() {

@@ -2,7 +2,7 @@
 
 给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维与独立的[自动化页](#自动化侧栏)共用一套控件。点灯名或电源直接切换灯光，点「…」看详情。其他设备的名称和开关分开，调档位时只显示设备支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
 
-[设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [显示器控制](#显示器控制) · [游戏服状态](#游戏服状态) · [本地预览](#本地预览)
+[设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [显示器控制](#显示器控制) · [Hermes 助手](#hermes-助手) · [游戏服状态](#游戏服状态) · [本地预览](#本地预览)
 
 ![桌面深色房间页，设备较多的房间排在第一行](docs/01-rooms.png)
 
@@ -54,13 +54,13 @@ npm run demo
 
 ## 接到自己的 HA
 
-1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r15/` 下放入以下十个文件，保持相对路径。这个静态目录只放通用脚本。
-2. 在仪表盘资源中注册 `/local/fenghome/r15/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r16/` 下放入以下十一个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r16/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
 3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
 4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
 
 ```text
-art.js  automations.js  containers.js  controls.js  devices.js  feng.js  metrics.js  picker.js  style.js  tokens.js
+art.js  automations.js  containers.js  controls.js  devices.js  feng.js  hermes.js  metrics.js  picker.js  style.js  tokens.js
 ```
 
 ```yaml
@@ -105,6 +105,20 @@ views:
 
 运维页原有的「运行容器」可选接入[宿主机管理服务](server/README.md)。管理员点击后查看容器状态、CPU、内存、运行时长及详情，按授权启动、停止和重启。弹窗保留数量历史，手机上主机详情折叠时也能看到管理入口。未安装集成或没有管理员权限时点击仍打开历史。预览环境仅在内存里模拟容器操作。
 
+## Hermes 助手
+
+![Hermes 密钥花费和用量](docs/15-hermes.png)
+
+| 手机用量 | 新建任务 |
+| --- | --- |
+| <img src="docs/16-hermes.png" width="270" alt="用量周期和密钥花费"> | <img src="docs/17-hermes-editor.png" width="270" alt="按周设置定时任务"> |
+
+在运维卡片上设置 `hermes: true`，并按[宿主机接入说明](server/README.md#hermes)更新管理员接口。未配置时隐藏。页面只在可见时刷新，数据来自本机，不需要向浏览器分发模型密钥。
+
+- 卡片默认展示累计花费、总 Token 和调用次数。点击周期切换到今日、本周或本月。展开详情查看模型分布、缓存、微信连接和调度器状态。离线或异常直接显示在标题旁。
+- 花费按 New API 密钥的实际扣费计算，单位为美元，含使用这把密钥的测试和其他请求。Token 和调用次数来自 Hermes 本地记录，按会话开始日期归类，含辅助调用。两者统计范围可能不同。缺少完整的费用记录时显示横线。
+- 「+」直接新建任务。「定时任务」里可以编辑、暂停、恢复、立即运行和删除。支持单次、每天、每周、周一至周五、分钟间隔和自定义 Cron。新任务按新加坡时间运行，结果可发往已绑定的微信或仅本地留存。立即运行和删除前需确认，提交执行后可以刷新查看最近结果。
+
 ## 网络流量、无线 AP 和电脑
 
 ![运维页的周期切换、无线 AP、电脑和显示器操作](docs/13-operations.png)
@@ -138,7 +152,7 @@ operations:
 
 [手机预览](docs/09-server.png) · [桌面预览](docs/10-server.png)
 
-在运维页的 `custom:feng-panel` 卡片上配置可选的 minecraft 字段。点服务器地址复制，点数值查看历史。未配置时隐藏整个区块。
+在运维页的 `custom:feng-panel` 卡片上配置可选的 minecraft 字段。点服务器地址复制，点数值查看历史。展开「性能详情」查看堆内存、CPU、响应时间和运行时长。未配置时隐藏整个区块。
 
 ```yaml
 minecraft:

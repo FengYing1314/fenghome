@@ -297,6 +297,7 @@ export const views = {
   },
   batteries: { batteries },
   ops: {
+    hermes: true,
     operations: { prefix: 'sensor.demo_' },
     display: displayControls,
     minecraft: { prefix: 'sensor.demo_mc_', address: 'play.example.org' },

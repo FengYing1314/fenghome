@@ -44,6 +44,7 @@ try {
       (flowsOnly && /^(01|02|03|07|08|11|12)-/.test(file)) ||
       (screensOnly && file.includes('display')) ||
       (gamesOnly && file.includes('server')) ||
+      (process.argv.includes('--hermes-shots') && file.includes('hermes')) ||
       (process.argv.includes('--ops-shots') && file.includes('operations'))
     )
       await page.screenshot({ path: 'docs/' + file + '.png', animations: 'disabled' })
@@ -69,6 +70,10 @@ try {
                 el.getBoundingClientRect().right > innerWidth + 1),
           )
           .map((el) => el.className)
+        for (const node of root.querySelectorAll('button,small,b,strong,span,summary')) {
+          if (node.clientWidth && node.textContent.trim() && parseFloat(getComputedStyle(node).fontSize) < 14)
+            bad.push('文字过小 ' + node.className)
+        }
         if (innerWidth <= 720) {
           const dock = root.querySelector('nav').getBoundingClientRect()
           const content = root.querySelector('.wrap').getBoundingClientRect()
@@ -83,8 +88,12 @@ try {
       if (name === 'ops') {
         assert.equal(await page.locator('.game-value').count(), 8)
         assert.equal(await first('.game-value strong').textContent(), '3 / 8')
-        if (width === 390) await shot('09-server')
-        if (width === 1450) await shot('10-server')
+        if ((gamesOnly || screenshots) && [390, 1450].includes(width)) {
+          await first('.game-panel summary').click()
+          await first('.game-panel').evaluate(node => node.scrollIntoView({ block: 'start' }))
+          await shot(width === 390 ? '09-server' : '10-server')
+          await first('.game-panel summary').click()
+        }
       }
       if (width === 1450 && name === 'automations') await shot('05-automations')
       if (width === 390 && name === 'automations') await shot('06-automations')
@@ -312,6 +321,71 @@ try {
     assert.deepEqual(result, [1, '阅读灯开关', '餐厅阅读灯开关', '餐厅阅读灯开关'])
   }
   // 重置标签测试覆盖的 WebSocket 模拟实现。
+  await page.goto('http://preview.test/demo/index.html?page=ops')
+  // 定时任务从模型用量卡直接进入，变更仅在预览内存中发生。
+  for (const width of [320,390,1450]) {
+    await page.setViewportSize({width,height:844})
+    await show('ops', width === 390 ? 'light' : 'dark')
+    const hm = first('.hm-panel')
+    await hm.locator('.hm-tasks:enabled').waitFor()
+    assert.equal(await hm.locator('.hm-state').textContent(), '运行中')
+    await hm.locator('[data-span=day]').click()
+    assert.equal(await hm.locator('[data-value=total]').textContent(), '10,040')
+    assert.equal(await hm.locator('[data-cost]').textContent(), '$0.0864')
+    assert.equal(await hm.locator('.hm-health').isVisible(), false)
+    assert.equal(await page.locator('.game-value:visible').count(), 4)
+    await first('.game-panel summary').click()
+    assert.equal(await page.locator('.game-value:visible').count(), 8)
+    await first('.game-panel summary').click()
+    await hm.evaluate(e => {
+      const wrap = e.closest('.wrap')
+      wrap.scrollTop = 0
+      window.scrollTo(0, 0)
+    })
+    await hm.locator('summary').click()
+    assert.match(await hm.locator('.hm-breakdown').textContent(), /Demo Flash/)
+    await hm.locator('summary').click()
+    if (width === 1450) await shot('15-hermes')
+    if (width === 390) await shot('16-hermes')
+    await hm.locator('.hm-tasks').click()
+    const dlg = first('.hm-dialog[open]')
+    await dlg.locator('article').first().waitFor()
+    await dlg.locator('[data-action=run]').first().click()
+    await page.keyboard.press('Escape')
+    await dlg.locator('[data-action=pause]').first().click()
+    await dlg.locator('[data-action=resume]').first().click()
+    await dlg.locator('.dismiss').click()
+    await hm.locator('.hm-add').click()
+    await dlg.locator('[name=name]').fill('预览任务')
+    await dlg.locator('[name=prompt]').fill('只查询传感器')
+    await dlg.locator('[data-type=week]').click()
+    await dlg.locator('[data-day="3"]').click()
+    await dlg.locator('[data-target=local]').click()
+    assert.equal(await dlg.evaluate(node => [...node.querySelectorAll('button,input,textarea,form,.hm-body')].some(
+      e => e.clientWidth && e.scrollWidth > e.clientWidth + 2)),false)
+    if (width === 390) {
+      await dlg.locator('.hm-body').evaluate(e => { e.scrollTop = 0 })
+      await shot('17-hermes-editor')
+    }
+    await dlg.locator('button[type=submit]').click()
+    const added = dlg.locator('article').filter({hasText:'预览任务'})
+    await added.waitFor()
+    assert.match(await added.textContent(), /每周三 08:00/)
+    await added.locator('[data-action=update]').click()
+    assert.equal(await dlg.locator('textarea').inputValue(),'只查询传感器')
+    await dlg.locator('[data-type=interval]').click()
+    await dlg.locator('[name=minutes]').fill('90')
+    await dlg.locator('[type=submit]').click()
+    await added.waitFor()
+    assert.match(await added.textContent(), /每 90 分钟/)
+    await added.locator('[data-action=delete]').click()
+    await first('.confirm-device [value=cancel]').click()
+    await added.locator('[data-action=delete]').click()
+    await first('.confirm-device [value=accept]').click()
+    await added.waitFor({state:'detached'})
+    assert.equal(await dlg.locator('article').count(), 1)
+    await dlg.locator('.dismiss').click()
+  }
   await page.goto('http://preview.test/demo/index.html?page=ops')
   // 切换周期只替换读数。推送时保留折叠状态和焦点，点击打开对应周期的实体。
   for (const width of [320, 390, 1450]) {

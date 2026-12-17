@@ -162,7 +162,47 @@ def control(req, policy):
             raise Refused('uncertain')
 
 
+def hermes(req, policy):
+    if not isinstance(req, dict) or not set(req) <= {'operation', 'job', 'revision', 'values'}:
+        raise Refused('denied')
+    command = req.get('operation')
+    if command not in ('summary', 'tasks', 'detail', 'create', 'update', 'delete', 'run', 'resume', 'pause'):
+        raise Refused('denied')
+    rows = [r for r in inventory() if match(r, policy).get('kind') == 'hermes']
+    if len(rows) != 1 or rows[0]['state'] != 'running':
+        return {'status': 'offline'} if command == 'summary' else {'error': 'unavailable'}
+    target = rows[0]
+    # 仅执行随本服务安装的固定代码。请求正文走标准输入，容器用户没有宿主机权限。
+    source = Path(__file__).with_name('hermes.py').read_text()
+    with open(LOCK, 'a') as lock:
+        if command not in ('summary', 'tasks', 'detail'):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as err:
+                raise Refused('busy') from err
+        raw = subprocess.check_output(
+            ['/usr/bin/docker', 'exec', '-i', '-u', '10000:10000', target['cid'],
+             'python3', '-IB', '-c', source],
+            text=True, input=json.dumps(req), timeout=15, stderr=subprocess.DEVNULL)
+    result = json.loads(raw)
+    if command == 'summary' and 'error' not in result:
+        if match(target, policy).get('billing') is True:
+            result['billing'] = None
+            try:
+                data = json.loads(Path('/var/lib/feng-billing/usage.json').read_text())
+                if 0 <= time.time() - data['clock'] <= 180:
+                    result['billing'] = {'clock': data['clock'], 'amounts': data['amounts']}
+            except (ValueError, KeyError, OSError, TypeError):
+                pass
+        current = sample(target)
+        result['memory'] = current[2] if current else None
+        result['uptime'] = max(0, int(time.time() - datetime.fromisoformat(target['started']).timestamp()))
+    return result
+
+
 def request(req, policy):
+    if isinstance(req, dict) and set(req) == {'type', 'request'} and req['type'] == 'hermes':
+        return hermes(req['request'], policy)
     if req == {'type': 'list'}:
         return {'items': snapshot(inventory(), policy)}
     if (isinstance(req, dict) and set(req) == {'type','name','revision','operation'}
@@ -174,7 +214,7 @@ def request(req, policy):
 
 if __name__ == '__main__':
     try:
-        reply = request(json.loads(sys.stdin.buffer.readline(1024)), json.loads(POLICY.read_text()))
+        reply = request(json.loads(sys.stdin.buffer.readline(65536)), json.loads(POLICY.read_text()))
     except Refused as exc:
         reply = {'error': str(exc)}
     except (ValueError, OSError, subprocess.SubprocessError):

@@ -1,3 +1,4 @@
+import { hermesPanel, refreshHermes } from './hermes.js'
 import { canManage, openContainers } from './containers.js'
 import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automations.js'
 import { applyDevices, labeledDevices } from './devices.js'
@@ -72,6 +73,7 @@ class FengPanel extends HTMLElement {
       if (initialized()) {
         this.readAppearance()
         this.sync(true)
+        refreshHermes(this)
       }
     }
     this.busy = new Set()
@@ -654,6 +656,7 @@ class FengPanel extends HTMLElement {
     }
     if (this.plot) this.plot.el = this.root.querySelector('.plot')
     this.sync(true)
+    refreshHermes(this)
     this.attachCards()
     if (path === 'rooms') this.locateRoom()
     this.restorePosition()
@@ -718,7 +721,7 @@ class FengPanel extends HTMLElement {
       ['ping', '本机响应'],
       ['uptime', '运行时长'],
     ]
-    const cells = fields
+    const cells = (items) => items
       .map(([key, label]) => {
         const entity = id(key)
         const value = this.text([...deps, entity], () => {
@@ -748,7 +751,9 @@ class FengPanel extends HTMLElement {
       : ''
     return box(
       `<div class="game-header"><h2>${icon('cube-outline')}Minecraft</h2>${badge}${version}${address}</div>`,
-      '<div class="game-grid">' + cells + '</div>',
+      '<div class="game-grid">' + cells(fields.slice(0, 4)) + '</div>' +
+        '<details class="hm-info"><summary>性能详情' + icon('chevron-down') + '</summary>' +
+        '<div class="game-grid">' + cells(fields.slice(4)) + '</div></details>',
       'game-panel',
     )
   }
@@ -801,9 +806,9 @@ class FengPanel extends HTMLElement {
     return `<section class="panel usage sky" ${bind}>
       ${title('网络流量', 'wan', '<div class="periods" role="group" aria-label="统计周期">' + tabs + '</div>')}
       <div class="flow-grid" aria-live="polite">${group('wan', '宽带合计')}${group('proxy', '代理估算')}</div>
-      <div class="flow-bottom"><small>代理含协议开销和测速，可能与账单不同。</small>
+      <div class="flow-bottom">
       <details><summary><span></span>${icon('chevron-down')}</summary>
-      <table><thead><tr><th>时段</th><th>宽带合计</th><th>代理估算</th></tr></thead><tbody></tbody></table>
+      <small>代理含协议开销和测速，可能与账单不同。</small><table><thead><tr><th>时段</th><th>宽带合计</th><th>代理估算</th></tr></thead><tbody></tbody></table>
       </details></div></section>`
   }
 
@@ -1004,7 +1009,7 @@ class FengPanel extends HTMLElement {
       list([...sensors.keys()].filter((k) => k.startsWith('backup_'))),
       'primary-tone',
     )
-    return `${this.gamePanel()}<div class="machines">${host}${power}${router}</div>${extended}<div class="split">${traffic}${backup}</div>
+    return `${hermesPanel(this)}${this.gamePanel()}<div class="machines">${host}${power}${router}</div>${extended}<div class="split">${traffic}${backup}</div>
       ${heading('运行趋势')}<div class="grid charts">${graphs.join('')}</div>`
   }
   climate(card) {
@@ -1062,8 +1067,7 @@ class FengPanel extends HTMLElement {
       domain === 'automation' ? 'automation' : card.guard || (this.meters[id] ? 'socket' : '')
     const detail = this.text([id, this.meters[id]], () => {
       if (this.busy.has(id)) return '等待确认'
-      if (light && this.raw(id) === 'on') return '已开启'
-      if (light && this.raw(id) === 'off') return '已关闭'
+      if (light && !guard && toggle && ['on', 'off'].includes(this.raw(id))) return ''
       if (pick && !unavailable(this.raw(id))) return ''
       const watts = this.powerReading(id)
       if (watts && this.raw(id) === 'on') return watts
@@ -1084,6 +1088,8 @@ class FengPanel extends HTMLElement {
     const mark = this.bind(id, (el) => {
       const state = this.raw(id)
       el.classList.toggle('lit', state === 'on' && light)
+      const lamp = light && el.querySelector('.lamp-switch ha-icon')
+      if (lamp) lamp.setAttribute('icon', state === 'on' ? 'mdi:lightbulb-on' : 'mdi:lightbulb-outline')
       el.classList.toggle('unready', unavailable(state))
     })
     if (light && toggle && !guard) {
@@ -1421,7 +1427,11 @@ class FengPanel extends HTMLElement {
       const attrs = () => this.hass.states[entity]?.attributes
       const state = this.text(
         entity,
-        () => (this.busy.has(entity) ? '等待确认' : ruleStatus(this.hass.states[entity])),
+        () => {
+          if (this.busy.has(entity)) return '等待确认'
+          const status = ruleStatus(this.hass.states[entity])
+          return ['已启用', '已停用'].includes(status) ? '' : status
+        },
         'rule-state',
       )
       const time = this.text(entity, () =>

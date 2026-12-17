@@ -28,3 +28,13 @@
 - 所有动作二次确认，后端以容器 ID 和状态版本校验目标，拒绝旧请求，同一时刻只处理一次写操作。Docker 使用容器原本的停止超时。返回运行中只代表容器进程启动，应用就绪情况请看业务状态。
 - 不提供删除、重建、镜像拉取、执行命令、读取环境变量及原始日志。HA 非管理员只能使用原来的数量历史。
 - `python3 -B server/test_bridge.py` 运行模拟测试，不触碰真实容器。修改服务程序后还应测试 socket 激活权限、操作锁目录与 HA 管理员鉴权。
+
+## Hermes
+
+使用同一套管理员 WebSocket 和 Unix 套接字。已验证 Hermes Agent 1.0.6 官方 Docker 镜像，使用默认的容器用户 10000、本机 API 端口和持久化目录。任务管理依赖容器内的 API 服务及其认证，外部无需映射端口。
+
+1. 一起安装当前版本的 `bridge.py`、`hermes.py` 和 HA 自定义集成。将前两个文件安装在 `/usr/local/lib/feng-containers/`，归 root 所有，权限 0600。校验配置并重启 HA。
+2. 在 `/etc/feng-containers.json` 加入唯一的 Hermes 规则，实际名称和 Compose 标签须一致。示例为 `"assistant-gateway-1": {"project":"assistant","service":"gateway","kind":"hermes","title":"Hermes","billing":true}`。仅授予任务管理能力无需启用容器的 manage。管理员接口只接受预定义操作，调用容器中的固定脚本和回环 API，请求通过标准输入传递。任务列表不含提示词，编辑时仅取指定任务的内容。脚本类任务不开放文本编辑。
+3. 可选接入 New API 扣费。将 `billing.py` 装到同一程序目录，将 `feng-billing.service` 和 `feng-billing.timer` 装到 systemd 系统单元目录。在 root 管理的 `/etc/feng-billing.conf` 设置 `NEW_API_HOST=api.example.org`，要求与本机 Hermes 的 HTTPS 模型接口完全匹配。采集器从 `/opt/hermes/data/.env` 读取 OPENAI_BASE_URL 和 OPENAI_API_KEY。其他目录结构请同步修改采集器。执行 `systemctl daemon-reload` 和 `systemctl enable --now feng-billing.timer`。不启用时省略 billing 字段和这一步。
+4. 配额按服务端公布的美元换算单位折算。周期切换时从密钥明细确定基线，之后用累计扣费减基线。未覆盖周期起点、采集超过三分钟、币种不支持时留空。统计文件位于 `/var/lib/feng-billing/usage.json`。不会向浏览器返回凭据、原始请求明细或对话。
+5. 在仓库根运行 `python3 -B -m unittest discover -s server`。实机测试只用将来执行、仅本地留存的临时任务，核对暂停、修改、恢复、删除和旧版本拒绝。真正的立即运行可能消耗模型额度、控制设备或发送消息。
