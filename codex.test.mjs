@@ -17,9 +17,9 @@ test('只报告本周期有效的官方额度，耗尽保留零值', () => {
 test('统计过期只隐藏相应数据，当前扣费缺失时单独标记累计范围', () => {
   const data = demoCodex()
   data.spend.amounts.day = null
-  assert.match(report(data), /API 累计扣费/)
+  assert.match(report(data), /枫莹 API 累计扣费/)
   data.spend.amounts.day = 0
-  assert.match(report(data), /今日 API 扣费.*\$0.00/s)
+  assert.match(report(data), /枫莹 API 今日扣费.*\$0.00/s)
   assert.equal(sample(data, 'week', data.clock + 220).row, null)
   assert.equal(sample(data, 'week', data.clock + 400).bill, null)
   assert.match(report(data, {}, data.clock + 100), /电脑采集离线/)
@@ -30,12 +30,27 @@ test('统计过期只隐藏相应数据，当前扣费缺失时单独标记累�
 test('会话名称正确转义，工具等待与停流分开，管理动作不出现在只读页面', () => {
   const data = demoCodex()
   data.activity.rows[0].label = '<img src=x onerror=alert(1)>'
-  data.alerts = [{ label: '子会话', last: data.clock - 120, stage: 'headers', managed: false }]
+  data.alerts.push({ label: '子会话', last: data.clock - 120, stage: 'stream', managed: true })
   const html = report(data, { active: true })
   assert.match(html, /&lt;img/)
   assert.match(html, /工具执行中/)
   assert.match(html, /等待首个响应/)
-  assert.doesNotMatch(html, /<img|已停止|停止并继续/)
+  assert.match(html, /响应流停滞/)
+  assert.match(html, /请在桌面处理/)
+  assert.match(html, /直连监测/)
+  assert.doesNotMatch(html, /<img|已停止|停止并继续|转发|在通知中处理|网关/)
+})
+
+test('进行中列表置顶疑似卡住的会话，折叠时显示渠道并转义新增渠道', () => {
+  const data = demoCodex()
+  data.activity.rows[2].provider = 'other<test>'
+  const html = report(data, { active: true })
+  const rows = [...html.matchAll(/<details class="cx-session".*?<\/summary>/g)].map(([row]) => row)
+  assert.equal(rows.length, 4)
+  assert.match(rows[0], /Cloudflare.*cx-end warn.*疑似卡住/)
+  assert.match(rows[1], /OpenAI/)
+  assert.match(rows[2], /枫莹 API/)
+  assert.match(rows[3], /other&lt;test&gt;/)
 })
 
 test('正文速度按耗时加权，缓存只按输入计算，未测与零命中分开', () => {

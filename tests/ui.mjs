@@ -112,14 +112,16 @@ try {
     assert.match(await first('.cx-kpis').textContent(),/正文输出速度50.4 tok\/s缓存命中率70%/)
     await shot(width === 390 ? '18-codex' : '19-codex')
     await first('.cx-tabs [data-value=week]').click()
-    assert.match(await first('.cx-kpis').textContent(), /本周 API 扣费/)
+    assert.match(await first('.cx-kpis').textContent(), /枫莹 API 本周扣费/)
+    assert.match(await first('.cx-alerts').textContent(), /请在桌面处理.*Cloudflare.*等待首个响应/)
     await first('.cx-session summary').click()
     await first('.cx-usage summary').click()
     await first('.cx-detail-grid').waitFor()
     await first('.cx-context').waitFor()
     assert.match(await first('.cx-session-rates').textContent(),/最近输入命中率91.5%/)
     await first('.cx-filter').click()
-    assert.equal(await page.locator('.cx-session').count(),3)
+    assert.equal(await page.locator('.cx-session').count(),4)
+    assert.match(await first('.cx-session summary').textContent(), /Cloudflare.*疑似卡住/)
     await first('.cx-chart input').press('Home')
     assert.match(await first('.cx-date').textContent(),/11\/01/)
     await page.evaluate(()=>{
@@ -132,6 +134,17 @@ try {
     await first('.cx-session[open]').waitFor()
     assert.equal(await first('.cx-tabs [aria-pressed=true]').textContent(),'本周')
     assert.match(await first('.cx-date').textContent(),/11\/01/)
+    // 模拟桌面快照变更，原会话恢复、另一条会话停滞，已展开的详情仍归属原会话。
+    await page.evaluate(async () => {
+      const panel = document.querySelector('feng-panel')
+      const { changeCodex } = await import('/codex.js')
+      const rows = panel.cxData.activity.rows
+      rows.find(r => r.stage === 'stalled').stage = 'running'
+      rows.find(r => r.stage === 'tool').stage = 'stalled'
+      changeCodex(panel, panel.shadowRoot.querySelector('.cx-tabs [aria-pressed=true]'))
+    })
+    assert.match(await first('.cx-session summary').textContent(), /Vega.*疑似卡住/)
+    assert.match(await first('.cx-session[open] summary').textContent(), /Cloudflare.*运行中/)
     await first('.cx-filter').click()
     assert.equal(await page.locator('.cx-session').count(),6)
     await first('.cx-tabs [data-value=day]').click()

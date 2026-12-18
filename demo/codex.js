@@ -39,7 +39,7 @@ export function demoCodex() {
         },
         {
           model: 'GPT-5.3 Codex',
-          provider: 'openai',
+          provider: 'cloudflare',
           total: 1840000 * scale,
           input: 1800000 * scale,
           cached: 910000 * scale,
@@ -60,7 +60,7 @@ export function demoCodex() {
     ['家庭面板 · 主会话', 'running', 'GPT-5.4'],
     ['家庭面板 · Vega', 'tool', 'GPT-5.4 mini'],
     ['书影音 · 主会话', 'waiting', 'GPT-5.4'],
-    ['记账本 · 主会话', 'done', 'GPT-5.3 Codex'],
+    ['记账本 · 主会话', 'stalled', 'GPT-5.3 Codex'],
     ['书影音 · Atlas', 'done', 'GPT-5.4 mini'],
     ['天气站 · 主会话', 'stopped', 'GPT-5.3 Codex'],
   ].map(([label, stage, model], i) => ({
@@ -70,7 +70,7 @@ export function demoCodex() {
     model,
     effort: 'high',
     worker: i === 1 || i === 4,
-    provider: model.includes('mini') ? 'gateway' : 'openai',
+    provider: model.includes('mini') ? 'gateway' : model.includes('Codex') ? 'cloudflare' : 'openai',
     started: now - 3600 * (i + 1),
     last: now - [4, 12, 398, 1200, 1500, 8200][i],
     last_output: 115 + i,
@@ -84,10 +84,7 @@ export function demoCodex() {
   return {
     clock: now,
     status: 'online',
-    route: 'relay',
-    proxy: 1,
-    alerts: [],
-    recovering: 0,
+    alerts: [{ label: 'Cloudflare · ' + rows[3].label, last: rows[3].last, stage: 'headers' }],
     activity: { running: 2, waiting: 1, workers: 1, desktop: true, asof: now, rows },
     quota: {
       asof: now - 120,

@@ -4,6 +4,7 @@ const states = {
   running: '运行中',
   tool: '工具执行中',
   waiting: '待回复',
+  stalled: '疑似卡住',
   done: '已完成',
   stopped: '已停止',
   failed: '出错',
@@ -50,7 +51,8 @@ const age = (s) =>
         : s < 86400
           ? Math.floor(s / 3600) + ' 小时前'
           : Math.floor(s / 86400) + ' 天前'
-const source = (key) => ({ openai: 'OpenAI', gateway: '枫莹 API' })[key] || esc(key || '其他')
+const sources = { openai: 'OpenAI', gateway: '枫莹 API', cloudflare: 'Cloudflare' }
+const source = (key) => (Object.hasOwn(sources, key) ? sources[key] : esc(key || '其他'))
 const compact = (v) =>
   !num(v)
     ? '—'
@@ -117,10 +119,7 @@ function overview(data, now, zone) {
         esc(s.label) +
         '</b><span>' +
         (s.stage === 'headers' ? '等待首个响应' : '响应流停滞') +
-        ' · ' +
-        Math.max(2, Math.floor((now - s.last) / 60)) +
-        ' 分钟 · ' +
-        (s.managed ? '可在通知中处理' : '直连，请在桌面处理') +
+        (num(s.last) ? ' · ' + Math.floor((now - s.last) / 60) + ' 分钟' : '') +
         '</span></div>',
     )
     .join('')
@@ -156,11 +155,10 @@ function overview(data, now, zone) {
     '<div class="cx-quotas">' +
     (ring || note(data.quota ? '额度记录已过期，等待桌面刷新' : '暂无官方额度数据')) +
     '</div></section></div>' +
-    (wait || data.recovering
+    (wait
       ? '<section class="panel cx-alerts">' +
-        heading('alert-circle-outline', '需要关注') +
+        heading('alert-circle-outline', '请在桌面处理') +
         wait +
-        (data.recovering ? note(count(data.recovering) + ' 条请求等待重试结果') : '') +
         '</section>'
       : '')
   )
@@ -192,7 +190,7 @@ function totals(data, period, now) {
   const current = bill?.amounts?.[period]
   const fallback = !num(current) && num(bill?.amounts?.all) && period !== 'all'
   const fee = fallback ? bill.amounts.all : current
-  const title = period === 'all' || fallback ? 'API 累计扣费' : periods[period] + ' API 扣费'
+  const title = '枫莹 API ' + (fallback ? '累计' : periods[period]) + '扣费'
   const detail =
     metric('活跃会话', count(row?.threads)) +
     metric('采样次数', count(row?.calls)) +
@@ -202,13 +200,13 @@ function totals(data, period, now) {
     metric('其中缓存', count(row?.cached)) +
     metric('输出', count(row?.output)) +
     metric('其中推理', count(row?.reasoning)) +
-    metric('密钥剩余额度', bill?.limited === false ? '不限额' : money(bill?.balance))
+    metric('枫莹密钥余额', bill?.limited === false ? '不限额' : money(bill?.balance))
   const explain = [
     usage
       ? '本机记录始于 ' + esc(usage.since) + '，按本地日期统计。缓存包含在输入中，推理包含在输出中。'
       : '本机用量还未更新。',
     '正文速度按有效回复的正文 Token 总数除以输出总秒数计算，仅计有完整计数、持续至少 0.5 秒的回复。缓存命中率按缓存输入占全部输入的比例计算。',
-    '采样次数按有新增 Token 的记录统计。API 扣费为这把密钥的实际美元扣费，可能含其他程序的请求。',
+    '采样次数按有新增 Token 的记录统计。用量汇总所有渠道。扣费仅统计枫莹 API 密钥，可能含其他程序的请求。',
     fallback ? '本周期扣费记录不全，当前展示密钥累计。' : '',
   ].join('')
   return (
@@ -232,11 +230,14 @@ function totals(data, period, now) {
   )
 }
 
+const sessionGroup = (r) =>
+  r.stage === 'stalled' ? 0 : ['running', 'tool', 'waiting'].includes(r.stage) ? 1 : 2
+
 function sessions(data, onlyActive, now, zone) {
   const a = valid(data.activity?.asof, now, 60) ? data.activity : null
-  const all = a?.rows || []
-  const running = all.filter((r) => ['running', 'tool', 'waiting'].includes(r.stage))
-  const list = onlyActive ? running : all
+  const list = (a?.rows || [])
+    .filter((r) => !onlyActive || sessionGroup(r) < 2)
+    .sort((x, y) => sessionGroup(x) - sessionGroup(y))
   const filter =
     '<button class="cx-filter" data-cx="active" aria-pressed="' +
     !!onlyActive +
@@ -245,8 +246,9 @@ function sessions(data, onlyActive, now, zone) {
     '只看进行中</button>'
   const rows = list
     .map((r) => {
-      const active = ['running', 'waiting', 'tool'].includes(r.stage)
-      const level = { running: 'live', tool: 'live', waiting: 'warn', failed: 'error' }[r.stage] || ''
+      const group = sessionGroup(r)
+      const level =
+        { running: 'live', tool: 'live', waiting: 'warn', stalled: 'warn', failed: 'error' }[r.stage] || ''
       const ratio = num(r.context) && num(r.window) && r.window > 0 ? (r.context / r.window) * 100 : null
       const ctx = num(ratio)
         ? '<div class="cx-context"><div><span>上下文 ' +
@@ -260,13 +262,13 @@ function sessions(data, onlyActive, now, zone) {
           '</div>'
         : ''
       const stamp = time(r.last, zone, now - r.last >= 86400)
-      const elapsed = active ? age(now - r.last) : stamp
+      const elapsed = group < 2 ? age(now - r.last) : stamp
       const effort =
         { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高' }[r.effort] ||
         esc(r.effort)
       return (
-        '<details class="cx-session" data-live="' +
-        active +
+        '<details class="cx-session" data-group="' +
+        group +
         '" data-section="s-' +
         esc(r.key) +
         '"><summary><i class="cx-symbol ' +
@@ -276,6 +278,8 @@ function sessions(data, onlyActive, now, zone) {
         '</i><span class="cx-label"><b>' +
         esc(r.label) +
         '</b><small>' +
+        source(r.provider) +
+        ' · ' +
         esc(r.model || '模型未知') +
         '</small></span><span class="cx-end ' +
         level +
@@ -285,10 +289,9 @@ function sessions(data, onlyActive, now, zone) {
         elapsed +
         '</small></span>' +
         icon('chevron-down') +
-        '</summary><div class="cx-session-info"><div>' +
-        source(r.provider) +
-        (effort ? ' · 推理强度 ' + effort : '') +
-        '</div><small>开始 ' +
+        '</summary><div class="cx-session-info">' +
+        (effort ? '<div>推理强度 ' + effort + '</div>' : '') +
+        '<small>开始 ' +
         time(r.started, zone, true) +
         ' · 最近活动 ' +
         time(r.last, zone, true) +
@@ -430,7 +433,6 @@ export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/S
     )
   const period = Object.hasOwn(periods, state.period) ? state.period : 'day'
   const { usage, row } = sample(data, period, now)
-  const route = { relay: '本机转发', direct: '直连', mixed: '直连与转发并用' }[data.route] || '近期无请求'
   return (
     overview(data, now, zone) +
     totals(data, period, now) +
@@ -442,11 +444,7 @@ export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/S
     '</div></div>' +
     '<div class="cx-footer"><span>采集于 ' +
     time(data.clock, zone) +
-    '</span><span>网关 · ' +
-    route +
-    ' · 转发中 ' +
-    count(data.proxy) +
-    '</span></div>'
+    '</span><span>直连监测</span></div>'
   )
 }
 
@@ -467,19 +465,20 @@ function updateSessions(card, fresh) {
       card.append(row)
       continue
     }
-    old.dataset.live = row.dataset.live
+    old.dataset.group = row.dataset.group
     for (const sel of ['.cx-symbol', '.cx-label', '.cx-end', '.cx-session-info']) {
       const before = old.querySelector(sel),
         after = row.querySelector(sel)
       if (!before.isEqualNode(after)) before.replaceWith(after)
     }
   }
-  const finished = card.querySelector('details[data-live="false"]')
-  if (finished)
-    for (const live of card.querySelectorAll('details[data-live="true"]')) {
-      if (finished.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING)
-        card.insertBefore(live, finished)
-    }
+  const ordered = [...card.querySelectorAll('details')].sort((a, b) => a.dataset.group - b.dataset.group)
+  let next = card.querySelector('details')
+  for (const row of ordered) {
+    if (row === next) next = row.nextElementSibling
+    else if (card.moveBefore) card.moveBefore(row, next)
+    else card.insertBefore(row, next)
+  }
   card.append(...fresh.querySelectorAll('.cx-note'))
 }
 
