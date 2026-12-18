@@ -27,18 +27,30 @@ test('统计过期只隐藏相应数据，当前扣费缺失时单独标记累�
   assert.doesNotMatch(offline, /运行中|API 累计扣费/)
 })
 
-test('会话名称正确转义，工具等待与停流分开，管理动作不出现在只读页面', () => {
+test('会话名称正确转义，混合告警分别提示手机或桌面处理，面板保持只读', () => {
   const data = demoCodex()
   data.activity.rows[0].label = '<img src=x onerror=alert(1)>'
-  data.alerts.push({ label: '子会话', last: data.clock - 120, stage: 'stream', managed: true })
+  data.alerts.push({ label: '子会话', last: data.clock - 120, stage: 'stream', managed: false })
   const html = report(data, { active: true })
   assert.match(html, /&lt;img/)
   assert.match(html, /工具执行中/)
-  assert.match(html, /等待首个响应/)
-  assert.match(html, /响应流停滞/)
-  assert.match(html, /请在桌面处理/)
+  const alerts = [...html.matchAll(/<div class="cx-alert">.*?<\/div>/g)].map(([row]) => row)
+  assert.equal(alerts.length, 2)
+  assert.match(alerts[0], /Cloudflare.*等待首个响应.*在手机通知中选择「停止并继续」/)
+  assert.match(alerts[1], /子会话.*响应流停滞.*请在桌面处理/)
+  assert.doesNotMatch(alerts.join(''), /<button|data-cx=/)
   assert.match(html, /直连监测/)
-  assert.doesNotMatch(html, /<img|已停止|停止并继续|转发|在通知中处理|网关/)
+  assert.doesNotMatch(html, /<img|已停止|转发|网关/)
+})
+
+test('缺少明确的手机操作能力时只提示桌面处理', () => {
+  const data = demoCodex()
+  for (const managed of [false, null, undefined, 'true', 1]) {
+    data.alerts[0].managed = managed
+    const html = report(data)
+    assert.match(html, /请在桌面处理/)
+    assert.doesNotMatch(html, /停止并继续/)
+  }
 })
 
 test('进行中列表置顶疑似卡住的会话，折叠时显示渠道并转义新增渠道', () => {

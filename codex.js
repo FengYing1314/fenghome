@@ -120,7 +120,9 @@ function overview(data, now, zone) {
         '</b><span>' +
         (s.stage === 'headers' ? '等待首个响应' : '响应流停滞') +
         (num(s.last) ? ' · ' + Math.floor((now - s.last) / 60) + ' 分钟' : '') +
-        '</span></div>',
+        '</span><small>' +
+        (s.managed === true ? '在手机通知中选择「停止并继续」' : '请在桌面处理') +
+        '</small></div>',
     )
     .join('')
   const windows = quotaState(data.quota, now)
@@ -157,7 +159,7 @@ function overview(data, now, zone) {
     '</div></section></div>' +
     (wait
       ? '<section class="panel cx-alerts">' +
-        heading('alert-circle-outline', '请在桌面处理') +
+        heading('alert-circle-outline', '需要关注') +
         wait +
         '</section>'
       : '')
