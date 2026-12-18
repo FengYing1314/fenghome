@@ -1088,6 +1088,12 @@ button[aria-busy=true]{cursor:progress}
 .cx-end{justify-items:end;font-weight:580}
 .cx-end.error{color:var(--danger)}
 .cx-session-info{font-size:var(--label);background:var(--quiet);border-radius:var(--radius-md);padding:14px;margin-bottom:12px;overflow-wrap:anywhere}
+.cx-speed strong small{white-space:nowrap;letter-spacing:0}
+.cx-session-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin:12px 0 4px}
+.cx-session-rates .cx-value{font-size:var(--caption)}
+.cx-session-rates strong{font-size:var(--title)}
+.cx-model-rates{margin-top:4px;color:var(--ink)}
+.cx-model-rates small{color:inherit}
 .cx-context{margin-top:12px}.cx-context>div,.cx-footer{flex-wrap:wrap}
 .cx-context .cx-bar{background:var(--rule)}
 .cx-chart{display:flex;align-items:end;justify-content:space-around;position:relative;height:108px;margin-top:22px}

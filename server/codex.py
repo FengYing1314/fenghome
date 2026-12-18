@@ -6,6 +6,7 @@ from pathlib import Path
 
 FILE = Path('/run/feng-codex/summary.json')
 PERIODS = ('day', 'week', 'month', 'all')
+TIMING = 'timed_output timed_ms timed_calls'
 
 
 def number(v):
@@ -44,7 +45,8 @@ def summary(raw, now):
     if isinstance(a,dict) and -30 <= now - (number(a.get('asof')) or 0) <= 60:
         result['activity'] = fields(a, 'asof running workers waiting', '', 'desktop')
         result['activity']['rows'] = rows(
-            a, 'rows', 12, 'started last context window', 'key label stage provider model effort', 'worker')
+            a, 'rows', 12, 'started last context window last_output last_ms last_input last_cached sample_at',
+            'key label stage provider model effort', 'worker')
     q = raw.get('quota')
     if isinstance(q,dict):
         result['quota'] = fields(q, 'asof')
@@ -61,8 +63,8 @@ def summary(raw, now):
         for name in PERIODS:
             item = u.get('periods',{}).get(name)
             if isinstance(item,dict):
-                row = fields(item, 'total input cached output reasoning calls threads')
-                row['models'] = rows(item, 'models', 64, 'total calls', 'model provider')
+                row = fields(item, f'total input cached output reasoning calls threads {TIMING}')
+                row['models'] = rows(item, 'models', 64, f'total calls input cached {TIMING}', 'model provider')
                 info['periods'][name] = row
     return result
 

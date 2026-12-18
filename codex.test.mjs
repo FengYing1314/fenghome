@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { quotaState, sample, report } from './codex.js'
+import { quotaState, sample, report, cacheHit, outputSpeed } from './codex.js'
 import { demoCodex } from './demo/codex.js'
 
 test('只报告本周期有效的官方额度，耗尽保留零值', () => {
@@ -36,4 +36,31 @@ test('会话名称正确转义，工具等待与停流分开，管理动作不�
   assert.match(html, /工具执行中/)
   assert.match(html, /等待首个响应/)
   assert.doesNotMatch(html, /<img|已停止|停止并继续/)
+})
+
+test('正文速度按耗时加权，缓存只按输入计算，未测与零命中分开', () => {
+  assert.equal(cacheHit(1000, 0), '0%')
+  assert.equal(cacheHit(1000, 833), '83.3%')
+  for (const bad of [
+    [0, 0],
+    [100, null],
+    [10, 11],
+    [-1, 0],
+  ])
+    assert.equal(cacheHit(...bad), '—')
+  assert.match(outputSpeed(200, 5000), /^40.0 /)
+  for (const bad of [
+    [200, 0],
+    [3, 499],
+    [null, 1000],
+    [1, null],
+  ])
+    assert.equal(outputSpeed(...bad), '—')
+  const data = demoCodex()
+  data.usage.periods.week.cached = 0
+  data.usage.periods.week.timed_ms = null
+  assert.match(report(data), /正文输出速度.*50.4.*缓存命中率.*70%/s)
+  assert.match(report(data, { period: 'week' }), /正文输出速度.*?—.*缓存命中率.*?0%/s)
+  assert.match(report(data), /最近正文速度.*最近输入命中率.*91.5%/s)
+  assert.match(report(data), /缓存命中 75%/)
 })

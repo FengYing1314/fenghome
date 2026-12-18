@@ -172,6 +172,21 @@ export function sample(data, period, now) {
   return { bill, usage, row: usage?.periods?.[period] || null }
 }
 
+// 两个比例都先合计分子分母，避免短消息和超长请求获得相同权重。
+export function cacheHit(input, cached) {
+  return num(input) && input > 0 && num(cached) && cached <= input ? pct((cached * 100) / input) : '—'
+}
+export function outputSpeed(tokens, duration) {
+  if (!num(tokens) || tokens === 0 || !num(duration) || duration < 500) return '—'
+  const rate = (tokens * 1000) / duration
+  return (
+    (rate < 0.1
+      ? '&lt;0.1'
+      : rate.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })) +
+    ' <small>tok/s</small>'
+  )
+}
+
 function totals(data, period, now) {
   const { bill, usage, row } = sample(data, period, now)
   const current = bill?.amounts?.[period]
@@ -179,6 +194,9 @@ function totals(data, period, now) {
   const fee = fallback ? bill.amounts.all : current
   const title = period === 'all' || fallback ? 'API 累计扣费' : periods[period] + ' API 扣费'
   const detail =
+    metric('活跃会话', count(row?.threads)) +
+    metric('采样次数', count(row?.calls)) +
+    metric('测速样本', num(row?.timed_calls) ? count(row.timed_calls) + ' 条' : '—') +
     metric('总 Token', count(row?.total)) +
     metric('输入', count(row?.input)) +
     metric('其中缓存', count(row?.cached)) +
@@ -189,6 +207,7 @@ function totals(data, period, now) {
     usage
       ? '本机记录始于 ' + esc(usage.since) + '，按本地日期统计。缓存包含在输入中，推理包含在输出中。'
       : '本机用量还未更新。',
+    '正文速度按有效回复的正文 Token 总数除以输出总秒数计算，仅计有完整计数、持续至少 0.5 秒的回复。缓存命中率按缓存输入占全部输入的比例计算。',
     '采样次数按有新增 Token 的记录统计。API 扣费为这把密钥的实际美元扣费，可能含其他程序的请求。',
     fallback ? '本周期扣费记录不全，当前展示密钥累计。' : '',
   ].join('')
@@ -197,8 +216,8 @@ function totals(data, period, now) {
     heading('chart-box-outline', '使用情况', periodControl(period)) +
     '<div class="cx-kpis">' +
     metric('总 Token', compact(row?.total), 'primary') +
-    metric('活跃会话', count(row?.threads)) +
-    metric('采样次数', count(row?.calls)) +
+    metric('正文输出速度', outputSpeed(row?.timed_output, row?.timed_ms), 'cx-speed') +
+    metric('缓存命中率', cacheHit(row?.input, row?.cached)) +
     metric(title, money(fee), 'cost') +
     '</div>' +
     (!row ? note('用量未就绪，正在等待桌面采集。') : '') +
@@ -274,6 +293,11 @@ function sessions(data, onlyActive, now, zone) {
         ' · 最近活动 ' +
         time(r.last, zone, true) +
         '</small>' +
+        '<div class="cx-session-rates">' +
+        metric('最近正文速度', outputSpeed(r.last_output, r.last_ms), 'cx-speed') +
+        metric('最近输入命中率', cacheHit(r.last_input, r.last_cached)) +
+        '</div>' +
+        (num(r.sample_at) ? '<small>测速时间 ' + time(r.sample_at, zone, true) + '</small>' : '') +
         ctx +
         '</div></details>'
       )
@@ -371,7 +395,11 @@ function models(row, period) {
       count(r.calls) +
       ' 次</small><small>' +
       compact(r.total) +
-      ' Token</small></div></div>'
+      ' Token</small></div><div class="cx-model-rates"><span>正文 ' +
+      outputSpeed(r.timed_output, r.timed_ms) +
+      '</span><span>缓存命中 ' +
+      cacheHit(r.input, r.cached) +
+      '</span></div></div>'
     )
   }
   return (

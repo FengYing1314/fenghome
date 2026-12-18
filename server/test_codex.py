@@ -21,6 +21,37 @@ class CodexSummaryTests(unittest.TestCase):
         self.assertEqual(data['spend']['amounts']['all'],0)
         self.assertIsNone(data['usage']['periods']['day']['output'])
         self.assertIsNone(data['spend']['amounts']['day'])
+        self.assertIsNone(data['activity']['rows'][0]['sample_at'])
+        day = data['usage']['periods']['day']
+        self.assertEqual(day['cached'], 42)
+        self.assertIsNone(day['timed_ms'])
+        self.assertIsNone(day['models'][0]['input'])
+
+    def test_numeric_samples(self):
+        sample = {'last_output': 12, 'last_ms': 230, 'last_input': 24, 'last_cached': 0, 'sample_at': 199}
+        timing = {'timed_output': 45, 'timed_ms': 670, 'timed_calls': 2}
+        model = {'model': 'demo', 'input': 24, 'cached': 0,
+                 'timed_output': 12, 'timed_ms': 230, 'timed_calls': 1}
+        raw = {'clock': 200, 'received': 200, 'activity': {'asof': 200, 'rows': [sample]},
+               'usage': {'periods': {'week': {**timing, 'models': [model]}}}}
+        data = codex.summary(raw, 202)
+        week = data['usage']['periods']['week']
+        for actual, expected in ((data['activity']['rows'][0], sample), (week, timing), (week['models'][0], model)):
+            self.assertEqual({k: actual[k] for k in expected}, expected)
+
+    def test_invalid_samples_are_redacted(self):
+        sample = {'last_output': False, 'last_ms': -1, 'last_input': 'private',
+                  'last_cached': {'private': 1}, 'sample_at': float('nan')}
+        timing = {'timed_output': ['private'], 'timed_ms': float('inf'), 'timed_calls': True}
+        model = {**timing, 'input': 10**18 + 1, 'cached': '123'}
+        raw = {'clock': 200, 'received': 200, 'activity': {'asof': 200, 'rows': [sample]},
+               'usage': {'periods': {'day': {**timing, 'models': [model]}}}}
+        data = codex.summary(raw, 202)
+        day = data['usage']['periods']['day']
+        for actual, invalid in ((data['activity']['rows'][0], sample), (day, timing), (day['models'][0], model)):
+            for key in invalid:
+                self.assertIsNone(actual[key], key)
+        self.assertNotIn('private', json.dumps(data, allow_nan=False))
 
     def test_stale(self):
         self.assertEqual(codex.summary({'clock': 1,'received':99}, 100)['status'],'offline')
