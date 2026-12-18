@@ -1053,6 +1053,12 @@ button[aria-busy=true]{cursor:progress}
 .cx-value{align-content:start;gap:4px;color:var(--sub);font-size:var(--label)}
 .cx-value strong,.cx-quota strong{font-size:var(--reading);line-height:1.24;letter-spacing:-.02em;color:var(--ink);overflow-wrap:anywhere}
 .cx-counters strong{font-size:clamp(30px,3cqw,40px)}
+.cx-auto{width:100%;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-2);justify-items:start;margin-top:var(--gutter);border-top:1px solid var(--rule);padding-top:var(--space-3)}
+.cx-auto span{display:grid;gap:2px}
+.cx-auto[aria-checked=true] i{background:var(--active)}
+.cx-auto:disabled{opacity:1}
+.cx-auto:disabled i{opacity:.55}
+.cx-empty .cx-auto{max-width:480px;justify-self:center}
 .cx-quotas{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 .cx-quota>div:first-child{flex-wrap:wrap;font-size:var(--label);gap:5px}
 .cx-quota strong{margin-left:auto}

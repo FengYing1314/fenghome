@@ -23,6 +23,7 @@ function ac(id, mode, temp) {
     max_temp: 30,
   })
 }
+add('input_boolean.codex_auto_resume', 'on')
 const door = tile('入户门', 'binary_sensor.entry', 'off', 'door', { device_class: 'door' })
 const motion = tile(
   '最近移动',

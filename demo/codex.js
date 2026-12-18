@@ -72,7 +72,7 @@ export function demoCodex() {
     worker: i === 1 || i === 4,
     provider: model.includes('mini') ? 'gateway' : model.includes('Codex') ? 'cloudflare' : 'openai',
     started: now - 3600 * (i + 1),
-    last: now - [4, 12, 398, 1200, 1500, 8200][i],
+    last: now - [4, 12, 398, 180, 1500, 8200][i],
     last_output: 115 + i,
     last_ms: 2500,
     last_input: 10000,
@@ -84,6 +84,8 @@ export function demoCodex() {
   return {
     clock: now,
     status: 'online',
+    auto_ready: true,
+    auto_workers: false,
     alerts: [{
       id: '0123456789abcdef01234567',
       label: 'Cloudflare · ' + rows[3].label,

@@ -37,13 +37,13 @@ def rows(data, key, limit, *args):
 
 
 def summary(raw, now):
-    result = fields(raw, 'clock received proxy recovering', 'route')
+    result = fields(raw, 'clock received proxy recovering', 'route', 'auto_ready auto_workers')
     if any(not v or not -30 <= now - v <= 60 for v in (result['received'],result['clock'])):
         return {'status':'offline', 'clock': result['clock']}
     result['status'] = 'online'
-    result['alerts'] = rows(raw, 'alerts', 16, 'last', 'label stage id', 'managed')
+    result['alerts'] = rows(raw, 'alerts', 16, 'last', 'label stage id', 'managed worker')
     for alert in result['alerts']:
-        if alert['managed'] is not True or not re.fullmatch(r'[a-f0-9]{24}', alert['id']):
+        if alert['worker'] or alert['managed'] is not True or not re.fullmatch(r'[a-f0-9]{24}', alert['id']):
             alert.pop('id')
             alert['managed'] = False
     a = raw.get('activity')

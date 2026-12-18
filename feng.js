@@ -1,4 +1,4 @@
-import { changeCodex, refreshCodex, slideCodex } from './codex.js'
+import { changeCodex, refreshCodex, slideCodex, syncAutoResume } from './codex.js'
 import { hermesPanel, refreshHermes } from './hermes.js'
 import { canManage, openContainers } from './containers.js'
 import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automations.js'
@@ -541,6 +541,7 @@ class FengPanel extends HTMLElement {
         return
       }
     }
+    if (this.config.path === 'codex') syncAutoResume(this)
     const prev = this.lastStates
     for (const effect of this.effects) {
       if (force || !prev || effect.ids.some((id) => prev[id] !== this.hass.states[id]))

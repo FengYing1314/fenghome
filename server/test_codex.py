@@ -19,6 +19,16 @@ class CodexSummaryTests(unittest.TestCase):
         self.assertTrue(all('id' not in a and not a['managed'] for a in invalid))
         self.assertNotIn('alerts', codex.summary(raw, 200))
 
+    def test_auto_ready_and_subagent(self):
+        raw = dict(clock=99, received=100, auto_ready=True,auto_workers=False,
+                   alerts=[dict(id='a'*24,managed=True,worker=True)])
+        data = codex.summary(raw,101)
+        self.assertTrue(data['auto_ready'])
+        self.assertFalse(data['auto_workers'])
+        self.assertTrue(data['alerts'][0]['worker'])
+        self.assertFalse(data['alerts'][0]['managed'])
+        self.assertNotIn('id',data['alerts'][0])
+
     def test_only_allowed_fields(self):
         raw = {'clock': 199, 'received': 200, 'other': 'private',
                'activity': {'asof': 196, 'rows': [{'label':'工程', 'title':'private', 'last':199}]},

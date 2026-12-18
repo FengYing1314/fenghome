@@ -113,6 +113,41 @@ try {
     await first('.cx-usage').waitFor()
     assert.match(await first('.cx-kpis').textContent(),/正文输出速度50.4 tok\/s缓存命中率70%/)
     await shot(width === 390 ? '18-codex' : '19-codex')
+    const auto = page.getByRole('switch', { name: '自动停止并继续', exact: true })
+    assert.equal(await auto.getAttribute('aria-checked'), 'true')
+    assert.match(await auto.textContent(), /仅主会话.*停滞 5 分钟后尝试一次/)
+    const autoBounds = await auto.boundingBox()
+    assert.ok(autoBounds.width > 200 && autoBounds.height >= 48 && autoBounds.y + autoBounds.height < 660)
+    await auto.click()
+    await first('.cx-auto[aria-busy=true][aria-checked=true]').waitFor()
+    await first('.cx-auto[aria-busy=false][aria-checked=false]').waitFor()
+    await auto.press('Space')
+    await first('.cx-auto[aria-busy=false][aria-checked=true]').waitFor()
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      panel.cxData.auto_ready = false
+      panel.sync(true)
+    })
+    assert.match(await auto.textContent(), /暂不可用/)
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      const key = 'input_boolean.codex_auto_resume'
+      const states = { ...panel.hass.states }
+      delete states[key]
+      panel.hass = { ...panel.hass, states }
+    })
+    assert.equal(await auto.isEnabled(), false)
+    await page.evaluate(() => {
+      const panel = document.querySelector('feng-panel')
+      const key = 'input_boolean.codex_auto_resume'
+      panel.cxData.auto_ready = true
+      panel.cxData.auto_workers = true
+      panel.hass = { ...panel.hass, states: { ...panel.hass.states, [key]: { state: 'on' } } }
+    })
+    assert.equal(await auto.isEnabled(), true)
+    assert.equal(await auto.getAttribute('aria-checked'), 'true')
+    assert.doesNotMatch(await auto.textContent(), /仅主会话|暂不可用/)
     await first('.cx-tabs [data-value=week]').click()
     assert.match(await first('.cx-kpis').textContent(), /枫莹 API 本周扣费/)
     assert.match(await first('.cx-alerts').textContent(), /Cloudflare.*等待首个响应.*仅停止本轮，在原会话继续/)

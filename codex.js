@@ -1,4 +1,4 @@
-// Codex 使用管理员仪表盘。仅明确点击某条告警时提交该轮的操作。
+// Codex 使用管理员仪表盘。自动接续的设置和手动处理单条告警分开提交。
 const periods = { day: '今日', week: '本周', month: '本月', all: '累计' }
 const states = {
   running: '运行中',
@@ -103,14 +103,55 @@ export function quotaState(data, now) {
     }))
 }
 
+const autoEntity = 'input_boolean.codex_auto_resume'
+const autoSwitch =
+  '<button type="button" class="toggle cx-auto" data-cx="auto" role="switch" aria-checked="false" ' +
+  'aria-label="自动停止并继续" aria-describedby="cx-auto-note" disabled>' +
+  '<span><b>自动停止并继续</b><small id="cx-auto-note"></small></span><i aria-hidden="true"></i></button>'
+
+// 设置由 HA 保存。即使电脑暂时离线也可以关掉开关。
+export function syncAutoResume(panel) {
+  const button = panel.root.querySelector('.cx-auto')
+  if (!button) return
+  const state = panel.hass.states[autoEntity]?.state
+  const enabled = state === 'on'
+  const ready = enabled || state === 'off'
+  const pending = panel.busy.has(autoEntity)
+  const data = panel.cxData
+  const linked = data?.status === 'online' && data.auto_ready === true && valid(data.clock, Date.now() / 1000, 70)
+  const note = button.querySelector('small')
+  const message = !ready ? '开关不可用' : pending ? '等待确认…'
+    : enabled && !linked ? '暂不可用 · 等待电脑连接'
+    : (data?.auto_workers === true ? '' : '仅主会话 · ') + '停滞 5 分钟后尝试一次'
+  if (note.textContent !== message) note.textContent = message
+  note.classList.toggle('warn', !ready || (enabled && !linked))
+  button.setAttribute('aria-checked', String(enabled))
+  button.setAttribute('aria-busy', String(pending))
+  button.disabled = !ready || pending || !panel.hass.user?.is_admin
+}
+
+function setAutoResume(panel) {
+  if (panel.config?.path !== 'codex' || !panel.hass.user?.is_admin || panel.busy.has(autoEntity)) return
+  const state = panel.hass.states[autoEntity]?.state
+  if (!['on', 'off'].includes(state)) return
+  const next = state === 'on' ? 'off' : 'on'
+  return panel.sendRequest(autoEntity, '自动停止并继续', {
+    domain: 'input_boolean',
+    service: 'turn_' + next,
+    data: { entity_id: autoEntity },
+    matches: (current) => current.state === next,
+  })
+}
+
 const canContinue = (data, alert, now) =>
   data?.status === 'online' &&
   valid(data.clock, now, 60) &&
-  alert?.managed === true &&
+  alert?.managed === true && alert.worker !== true &&
   typeof alert.id === 'string' &&
   /^[a-f0-9]{24}$/.test(alert.id)
 
 function alertAction(data, alert, now, requests) {
+  if (alert.worker === true) return '<small>请在父会话处理</small>'
   if (!canContinue(data, alert, now)) return '<small>此会话需在桌面处理</small>'
   const status = requests?.get(alert.id)
   const text = status === 'sent' ? '已提交' : status === 'pending' ? '提交中…' : '停止并继续'
@@ -170,7 +211,9 @@ function overview(data, now, zone, requests) {
     metric('运行中', count(stale ? null : a.running), 'primary') +
     metric('待回复', count(stale ? null : a.waiting)) +
     metric('疑似卡住', count(alerts.length), alerts.length ? 'warn' : '') +
-    '</div></section><section class="panel">' +
+    '</div>' +
+    autoSwitch +
+    '</section><section class="panel cx-allowance">' +
     heading(
       'gauge',
       '官方额度',
@@ -453,6 +496,7 @@ export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/S
       icon('lan-disconnect') +
       '<h2>电脑采集离线</h2>' +
       note('暂时无法获取当前状态，连接恢复后会自动更新。') +
+      autoSwitch +
       '</section>'
     )
   const period = Object.hasOwn(periods, state.period) ? state.period : 'day'
@@ -514,9 +558,11 @@ function paint(panel) {
   const next = template.content
   if (!root.querySelector('.cx-sessions') || !next.querySelector('.cx-sessions')) {
     root.replaceChildren(next)
+    syncAutoResume(panel)
     return
   }
-  for (const sel of ['.cx-head-grid', '.cx-footer']) {
+  syncAutoResume(panel)
+  for (const sel of ['.cx-status .cx-heading', '.cx-counters', '.cx-allowance', '.cx-footer']) {
     const el = root.querySelector(sel),
       fresh = next.querySelector(sel)
     if (!el.isEqualNode(fresh)) el.replaceWith(fresh)
@@ -590,6 +636,7 @@ async function continueTurn(panel, id) {
 
 export function changeCodex(panel, btn) {
   if (btn.dataset.cx === 'refresh') return refreshCodex(panel, true)
+  if (btn.dataset.cx === 'auto') return setAutoResume(panel)
   if (btn.dataset.cx === 'continue') return continueTurn(panel, btn.dataset.id)
   const state = (panel.cxState ||= {})
   const key = btn.dataset.cx

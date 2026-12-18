@@ -30,14 +30,14 @@ test('统计过期只隐藏相应数据，当前扣费缺失时单独标记累�
 test('会话名称正确转义，混合告警只给可恢复的会话显示按钮', () => {
   const data = demoCodex()
   data.activity.rows[0].label = '<img src=x onerror=alert(1)>'
-  data.alerts.push({ label: '子会话', last: data.clock - 120, stage: 'stream', managed: false })
+  data.alerts.push({ label: '子会话', last: data.clock - 120, stage: 'stream', worker: true, managed: false })
   const html = report(data, { active: true })
   assert.match(html, /&lt;img/)
   assert.match(html, /工具执行中/)
   const alerts = [...html.matchAll(/<div class="cx-alert">.*?<\/div>/g)].map(([row]) => row)
   assert.equal(alerts.length, 2)
   assert.match(alerts[0], /Cloudflare.*等待首个响应.*仅停止本轮，在原会话继续.*>停止并继续<\/button>/)
-  assert.match(alerts[1], /子会话.*响应流停滞.*需在桌面处理/)
+  assert.match(alerts[1], /子会话.*响应流停滞.*请在父会话处理/)
   assert.doesNotMatch(alerts[1], /<button|data-cx=/)
   assert.match(html, /直连监测/)
   assert.doesNotMatch(html, /<img|已停止|转发|网关/)
@@ -49,13 +49,16 @@ test('缺少明确授权、告警编号无效或快照过期时不给出操作',
     data.alerts[0].managed = managed
     const html = report(data)
     assert.match(html, /需在桌面处理/)
-    assert.doesNotMatch(html, /停止并继续/)
+    assert.doesNotMatch(html, /data-cx="continue"/)
   }
   data.alerts[0].managed = true
-  assert.doesNotMatch(report(data, {}, data.clock + 61), /停止并继续/)
+  data.alerts[0].worker = true
+  assert.doesNotMatch(report(data), /data-cx="continue"/)
+  data.alerts[0].worker = false
+  assert.doesNotMatch(report(data, {}, data.clock + 61), /data-cx="continue"/)
   for (const id of [undefined, 'a'.repeat(25), 'A'.repeat(24), 'g'.repeat(24), 'bad" id']) {
     data.alerts[0].id = id
-    assert.doesNotMatch(report(data), /停止并继续/)
+    assert.doesNotMatch(report(data), /data-cx="continue"/)
   }
 })
 
@@ -137,4 +140,41 @@ test('正文速度按耗时加权，缓存只按输入计算，未测与零命�
   assert.match(report(data, { period: 'week' }), /正文输出速度.*?—.*缓存命中率.*?0%/s)
   assert.match(report(data), /最近正文速度.*最近输入命中率.*91.5%/s)
   assert.match(report(data), /缓存命中 75%/)
+})
+
+test('自动停止并继续只提交明确目标值，交给 HA 回报确认，缺少权限、状态或正在处理时不发送', async () => {
+  const id = 'input_boolean.codex_auto_resume'
+  const calls = []
+  const panel = {
+    config: { path: 'codex' },
+    busy: new Set(),
+    hass: { user: { is_admin: true }, states: {} },
+    sendRequest: (key, label, request) => calls.push({ key, label, ...request }),
+  }
+  const click = () => changeCodex(panel, { dataset: { cx: 'auto' } })
+  click()
+  panel.hass.states[id] = { state: 'unavailable' }
+  click()
+  panel.hass.states[id].state = 'off'
+  panel.busy.add(id)
+  click()
+  panel.busy.clear()
+  panel.hass.user.is_admin = false
+  click()
+  panel.hass.user.is_admin = true
+  panel.config.path = 'ops'
+  click()
+  assert.equal(calls.length, 0)
+  panel.config.path = 'codex'
+  for (const next of ['on', 'off']) {
+    click()
+    const request = calls.pop()
+    assert.equal(request.key, id)
+    assert.equal(request.domain, 'input_boolean')
+    assert.equal(request.service, 'turn_' + next)
+    assert.deepEqual(request.data, { entity_id: id })
+    assert.equal(request.matches(panel.hass.states[id]), false)
+    panel.hass.states[id].state = next
+    assert.equal(request.matches(panel.hass.states[id]), true)
+  }
 })
