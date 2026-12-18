@@ -52,7 +52,15 @@ async def hermes(hass, connection, msg):
     await _request(hass, connection, msg)
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({'type': 'feng_containers/codex'})
+@websocket_api.async_response
+async def codex(hass, connection, msg):
+    await _request(hass, connection, msg)
+
+
 async def async_setup(hass, config):
+    websocket_api.async_register_command(hass, codex)
     websocket_api.async_register_command(hass, hermes)
     websocket_api.async_register_command(hass, list_containers)
     websocket_api.async_register_command(hass, control_container)

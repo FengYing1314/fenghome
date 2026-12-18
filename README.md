@@ -1,6 +1,6 @@
 # FengHome
 
-给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维与独立的[自动化页](#自动化侧栏)共用一套控件。点灯名或电源直接切换灯光，点「…」看详情。其他设备的名称和开关分开，调档位时只显示设备支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
+给 Home Assistant 用的中文家庭面板。总览、房间、灯光、厨房、环境、电池、运维、独立的[自动化页](#自动化侧栏)和 [Codex 页面](#codex-会话与用量)共用一套控件。点灯名或电源直接切换灯光，点「…」看详情。其他设备的名称和开关分开，调档位时只显示设备支持的选项。面板使用 HA 当前登录会话，生产环境无需 Node.js 或第三方前端框架。
 
 [设计规范](.agents/skills/fenghome-design/references/design.md) · [设计技能](.agents/skills/fenghome-design/SKILL.md) · [设备接入](#给已有房间加设备) · [显示器控制](#显示器控制) · [Hermes 助手](#hermes-助手) · [游戏服状态](#游戏服状态) · [本地预览](#本地预览)
 
@@ -54,13 +54,13 @@ npm run demo
 
 ## 接到自己的 HA
 
-1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r16/` 下放入以下十一个文件，保持相对路径。这个静态目录只放通用脚本。
-2. 在仪表盘资源中注册 `/local/fenghome/r16/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
+1. 保留原有仪表盘配置和资源路径。在 HA 配置目录的 `www/fenghome/r17.1/` 下放入以下十二个文件，保持相对路径。这个静态目录只放通用脚本。
+2. 在仪表盘资源中注册 `/local/fenghome/r17.1/feng.js`，类型选 JavaScript 模块。升级时将整组模块放入新的版本目录后更新入口，避免混用缓存。
 3. 创建路径为 `home-rooms` 的面板。以下是单个房间视图的起点。先替换温湿度实体、区域名称及标签 ID。标签在 HA 中创建，`deviceLabels` 里填实际 label_id，示例 ID 仅作占位。
 4. 完整导航使用下方列出的七个视图。每个视图采用 panel 布局并仅放一张 `custom:feng-panel` 卡片。其他仪表盘路径需给每张卡片设置相同的 `dashboard`。保存并整页刷新。只有一个视图时，尚未创建的导航目标不可用。
 
 ```text
-art.js  automations.js  containers.js  controls.js  devices.js  feng.js  hermes.js  metrics.js  picker.js  style.js  tokens.js
+art.js  automations.js  codex.js  containers.js  controls.js  devices.js  feng.js  hermes.js  metrics.js  picker.js  style.js  tokens.js
 ```
 
 ```yaml
@@ -193,6 +193,27 @@ display:
 - 只配置 button 时，熄屏后保留键鼠唤醒提示。唤醒按钮缺失、不可用或与熄屏按钮重复时，面板不会调用它。
 - 电脑端需要单独的显示控制服务。以 Niri 桌面为例，分别调用 `niri msg action power-off-monitors` 和 `niri msg action power-on-monitors`，再读取连接中显示器的 DPMS 状态。不要绑定插座、系统关机或休眠动作。仓库只提供面板与模拟设备。
 
+## Codex 会话与用量
+
+[桌面预览](docs/19-codex.png) · [手机预览](docs/18-codex.png) · [本地演示](http://127.0.0.1:5173/demo/?page=codex)
+
+创建单独的管理员仪表盘，路径用 `home-codex`，图标用 `mdi:console`，开启侧边栏显示。将下方内容作为仪表盘配置。在主面板的运维卡片上加入 `codex: /home-codex/live` 可显示直达入口，手机主导航继续使用原有七项。接口和采集要求见[服务器说明](server/README.md#codex-只读接口)。
+
+```yaml
+views:
+  - title: Codex
+    path: live
+    type: panel
+    cards:
+      - type: custom:feng-panel
+        path: codex
+        dashboard: /home-rooms
+```
+
+- 首屏区分运行、待回复、疑似停滞和官方额度。近期会话可筛选进行中的任务，展开可看模型来源、时间和上下文。页面只读，查看或刷新不会中止请求。
+- 切换统计周期可一起查看 Token、活跃会话、采样次数和模型分布。用量明细里输入已含缓存，输出已含推理。近 14 天趋势独立于周期选择，可在图上滑动或按方向键查看某天。
+- 官方额度由桌面缓存提供，按窗口展示实际剩余比例。密钥扣费和本机用量来自不同数据源。周期账单覆盖不足时明确标注累计，密钥不限额时不推断账户余额。快照离线、统计过期或读数缺失时不补零。
+
 ## 自动化侧栏
 
 [桌面预览](docs/05-automations.png) · [手机预览](docs/06-automations.png) · [本地模拟](http://127.0.0.1:5173/demo/?page=automations)
@@ -253,4 +274,4 @@ npm run test:ui
 npm run screenshots
 ```
 
-可用环境变量 `FENGHOME_BROWSER` 指定已有 Chromium 内核浏览器的可执行文件。UI 检查覆盖 8 页 × 13 个宽度，另测两档宽度的菜单、取消、空调步进、主题、标签接入、显示器熄屏、唤醒与离线、跨页同步、自动化筛选与停用确认。模拟器不能代替真实设备回报、HA 原生卡片和手机 WebView 验收。
+可用环境变量 `FENGHOME_BROWSER` 指定已有 Chromium 内核浏览器的可执行文件。UI 检查覆盖 9 页 × 13 个宽度，另测两档宽度的菜单、取消、空调步进、主题、标签接入、显示器熄屏、唤醒与离线、跨页同步、自动化筛选与停用确认。模拟器不能代替真实设备回报、HA 原生卡片和手机 WebView 验收。

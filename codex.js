@@ -1,0 +1,556 @@
+// Codex 单独使用管理员仪表盘，整个页面只读取同一份快照。
+const periods = { day: '今日', week: '本周', month: '本月', all: '累计' }
+const states = {
+  running: '运行中',
+  tool: '工具执行中',
+  waiting: '待回复',
+  done: '已完成',
+  stopped: '已停止',
+  failed: '出错',
+  unknown: '状态未知',
+}
+const icon = (name) => '<ha-icon aria-hidden="true" icon="mdi:' + name + '"></ha-icon>'
+const esc = (v) =>
+  String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+const num = (v) => Number.isFinite(v) && v >= 0
+const count = (v) => (num(v) ? v.toLocaleString('zh-CN') : '—')
+const money = (v) =>
+  num(v)
+    ? v > 0 && v < 0.01
+      ? '<$0.01'
+      : '$' +
+        v.toLocaleString('en-US', {
+          maximumFractionDigits: 2,
+          minimumFractionDigits: 2,
+        })
+    : '—'
+const pct = (v) => (num(v) ? +v.toFixed(1) + '%' : '—')
+const valid = (v, now, expiry) => num(v) && now >= v - 30 && now - v < expiry
+const time = (ts, zone, date = false) =>
+  num(ts)
+    ? new Date(ts * 1000).toLocaleString('zh-CN', {
+        timeZone: zone,
+        ...(date ? { month: 'numeric', day: 'numeric' } : {}),
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '—'
+const age = (s) =>
+  !num(s)
+    ? '—'
+    : s < 60
+      ? '刚刚'
+      : s < 3600
+        ? Math.floor(s / 60) + ' 分钟前'
+        : s < 86400
+          ? Math.floor(s / 3600) + ' 小时前'
+          : Math.floor(s / 86400) + ' 天前'
+const source = (key) => ({ openai: 'OpenAI', gateway: '枫莹 API' })[key] || esc(key || '其他')
+const compact = (v) =>
+  !num(v)
+    ? '—'
+    : v >= 1e8
+      ? +(v / 1e8).toFixed(2) + ' 亿'
+      : v >= 1e4
+        ? +(v / 1e4).toFixed(2) + ' 万'
+        : count(v)
+const metric = (label, value, cls = '') =>
+  '<div class="cx-value ' + cls + '"><span>' + label + '</span><strong>' + value + '</strong></div>'
+const heading = (glyph, title, extra = '') =>
+  '<div class="cx-heading"><h2>' + icon(glyph) + title + '</h2>' + extra + '</div>'
+const bar = (share) =>
+  '<div class="cx-bar" aria-hidden="true"><i style="width:' +
+  (num(share) ? Math.min(100, share) : 0) +
+  '%"></i></div>'
+const note = (text) => '<p class="cx-note">' + text + '</p>'
+const badge = (text, color = '') => '<span class="cx-badge ' + color + '">' + text + '</span>'
+const periodControl = (selected) =>
+  '<div class="cx-tabs" role="group" aria-label="统计周期">' +
+  Object.entries(periods)
+    .map(
+      ([key, name]) =>
+        '<button data-cx="period" data-value="' +
+        key +
+        '" aria-pressed="' +
+        (selected === key) +
+        '">' +
+        name +
+        '</button>',
+    )
+    .join('') +
+  '</div>'
+
+export function quotaState(data, now) {
+  if (!valid(data?.asof, now, 900)) return []
+  return (data.windows || [])
+    .filter((w) => num(w.used) && w.used <= 100 && w.seconds > 0 && (w.reset == null || w.reset > now))
+    .map((w) => ({
+      name:
+        w.seconds === 604800
+          ? '周额度'
+          : w.seconds >= 86400
+            ? w.seconds / 86400 + ' 天'
+            : w.seconds / 3600 + ' 小时',
+      left: 100 - w.used,
+      reset: w.reset,
+    }))
+}
+
+function overview(data, now, zone) {
+  const a = data.activity
+  const stale = !valid(a?.asof, now, 60)
+  const status = stale
+    ? badge('采集超时', 'warn')
+    : a.desktop === false
+      ? badge('未检测到桌面', 'warn')
+      : badge('桌面在线')
+  const alerts = data.alerts || []
+  const wait = alerts
+    .map(
+      (s) =>
+        '<div class="cx-alert"><b>' +
+        esc(s.label) +
+        '</b><span>' +
+        (s.stage === 'headers' ? '等待首个响应' : '响应流停滞') +
+        ' · ' +
+        Math.max(2, Math.floor((now - s.last) / 60)) +
+        ' 分钟 · ' +
+        (s.managed ? '可在通知中处理' : '直连，请在桌面处理') +
+        '</span></div>',
+    )
+    .join('')
+  const windows = quotaState(data.quota, now)
+  const ring = windows
+    .map(
+      (w) =>
+        '<div class="cx-quota' +
+        (w.left <= 10 ? ' warn' : '') +
+        '"><div><span>' +
+        esc(w.name) +
+        '</span><strong>' +
+        pct(w.left) +
+        '</strong><small>剩余</small></div>' +
+        bar(w.left) +
+        (w.reset ? '<small>' + time(w.reset, zone, true) + ' 重置</small>' : '') +
+        '</div>',
+    )
+    .join('')
+  return (
+    '<div class="cx-head-grid"><section class="panel cx-status">' +
+    heading('console', '当前会话', status) +
+    '<div class="cx-counters">' +
+    metric('运行中', count(stale ? null : a.running), 'primary') +
+    metric('待回复', count(stale ? null : a.waiting)) +
+    metric('疑似卡住', count(alerts.length), alerts.length ? 'warn' : '') +
+    '</div></section><section class="panel">' +
+    heading(
+      'gauge',
+      '官方额度',
+      windows.length ? '<small>' + age(now - data.quota.asof) + '更新</small>' : '',
+    ) +
+    '<div class="cx-quotas">' +
+    (ring || note(data.quota ? '额度记录已过期，等待桌面刷新' : '暂无官方额度数据')) +
+    '</div></section></div>' +
+    (wait || data.recovering
+      ? '<section class="panel cx-alerts">' +
+        heading('alert-circle-outline', '需要关注') +
+        wait +
+        (data.recovering ? note(count(data.recovering) + ' 条请求等待重试结果') : '') +
+        '</section>'
+      : '')
+  )
+}
+
+export function sample(data, period, now) {
+  const bill = valid(data.spend?.asof, now, 360) ? data.spend : null
+  const usage = valid(data.usage?.asof, now, 210) && data.usage.since ? data.usage : null
+  return { bill, usage, row: usage?.periods?.[period] || null }
+}
+
+function totals(data, period, now) {
+  const { bill, usage, row } = sample(data, period, now)
+  const current = bill?.amounts?.[period]
+  const fallback = !num(current) && num(bill?.amounts?.all) && period !== 'all'
+  const fee = fallback ? bill.amounts.all : current
+  const title = period === 'all' || fallback ? 'API 累计扣费' : periods[period] + ' API 扣费'
+  const detail =
+    metric('总 Token', count(row?.total)) +
+    metric('输入', count(row?.input)) +
+    metric('其中缓存', count(row?.cached)) +
+    metric('输出', count(row?.output)) +
+    metric('其中推理', count(row?.reasoning)) +
+    metric('密钥剩余额度', bill?.limited === false ? '不限额' : money(bill?.balance))
+  const explain = [
+    usage
+      ? '本机记录始于 ' + esc(usage.since) + '，按本地日期统计。缓存包含在输入中，推理包含在输出中。'
+      : '本机用量还未更新。',
+    '采样次数按有新增 Token 的记录统计。API 扣费为这把密钥的实际美元扣费，可能含其他程序的请求。',
+    fallback ? '本周期扣费记录不全，当前展示密钥累计。' : '',
+  ].join('')
+  return (
+    '<section class="panel cx-usage">' +
+    heading('chart-box-outline', '使用情况', periodControl(period)) +
+    '<div class="cx-kpis">' +
+    metric('总 Token', compact(row?.total), 'primary') +
+    metric('活跃会话', count(row?.threads)) +
+    metric('采样次数', count(row?.calls)) +
+    metric(title, money(fee), 'cost') +
+    '</div>' +
+    (!row ? note('用量未就绪，正在等待桌面采集。') : '') +
+    '<details data-section="meter"><summary>用量明细' +
+    icon('chevron-down') +
+    '</summary>' +
+    '<div class="cx-detail-grid">' +
+    detail +
+    '</div>' +
+    note(explain) +
+    '</details></section>'
+  )
+}
+
+function sessions(data, onlyActive, now, zone) {
+  const a = valid(data.activity?.asof, now, 60) ? data.activity : null
+  const all = a?.rows || []
+  const running = all.filter((r) => ['running', 'tool', 'waiting'].includes(r.stage))
+  const list = onlyActive ? running : all
+  const filter =
+    '<button class="cx-filter" data-cx="active" aria-pressed="' +
+    !!onlyActive +
+    '">' +
+    icon(onlyActive ? 'check' : 'filter-variant') +
+    '只看进行中</button>'
+  const rows = list
+    .map((r) => {
+      const active = ['running', 'waiting', 'tool'].includes(r.stage)
+      const level = { running: 'live', tool: 'live', waiting: 'warn', failed: 'error' }[r.stage] || ''
+      const ratio = num(r.context) && num(r.window) && r.window > 0 ? (r.context / r.window) * 100 : null
+      const ctx = num(ratio)
+        ? '<div class="cx-context"><div><span>上下文 ' +
+          pct(ratio) +
+          '</span><small>' +
+          compact(r.context) +
+          ' / ' +
+          compact(r.window) +
+          '</small></div>' +
+          bar(ratio) +
+          '</div>'
+        : ''
+      const stamp = time(r.last, zone, now - r.last >= 86400)
+      const elapsed = active ? age(now - r.last) : stamp
+      const effort =
+        { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高' }[r.effort] ||
+        esc(r.effort)
+      return (
+        '<details class="cx-session" data-live="' +
+        active +
+        '" data-section="s-' +
+        esc(r.key) +
+        '"><summary><i class="cx-symbol ' +
+        level +
+        '">' +
+        icon(r.worker ? 'source-branch' : 'console-line') +
+        '</i><span class="cx-label"><b>' +
+        esc(r.label) +
+        '</b><small>' +
+        esc(r.model || '模型未知') +
+        '</small></span><span class="cx-end ' +
+        level +
+        '"><span>' +
+        (states[r.stage] || '状态未知') +
+        '</span><small>' +
+        elapsed +
+        '</small></span>' +
+        icon('chevron-down') +
+        '</summary><div class="cx-session-info"><div>' +
+        source(r.provider) +
+        (effort ? ' · 推理强度 ' + effort : '') +
+        '</div><small>开始 ' +
+        time(r.started, zone, true) +
+        ' · 最近活动 ' +
+        time(r.last, zone, true) +
+        '</small>' +
+        ctx +
+        '</div></details>'
+      )
+    })
+    .join('')
+  return (
+    '<section class="panel cx-sessions">' +
+    heading('view-list-outline', '近期会话', filter) +
+    (rows || note(!a ? '暂无会话记录' : onlyActive ? '暂无进行中的会话' : '当前没有近期会话')) +
+    (a && a.workers ? note('进行中的子会话 ' + count(a.workers) + ' 个') : '') +
+    '</section>'
+  )
+}
+
+const dayText = (d) => d.date.slice(5).replace('-', '/')
+const headline = (day) =>
+  '<span>' +
+  esc(dayText(day)) +
+  '</span><b>' +
+  compact(day.total) +
+  ' Token</b><span>' +
+  count(day.calls) +
+  ' 次</span>'
+
+function trend(usage, selected) {
+  const days = usage?.days || []
+  const max = Math.max(1, ...days.map((d) => d.total || 0))
+  const current = days.find((d) => d.date === selected) || days.at(-1)
+  if (!current) return ''
+  const chart = days
+    .map((d) => {
+      const ratio = num(d.total) ? d.total / max : 0
+      return (
+        '<i class="' +
+        (current === d ? 'selected' : '') +
+        '" style="height:' +
+        (ratio ? Math.max(3, ratio * 100) : 0) +
+        '%" ' +
+        (!num(d.total) ? 'hidden' : '') +
+        '></i>'
+      )
+    })
+    .join('')
+  const axis = [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
+  return (
+    '<section class="panel cx-trend">' +
+    heading('chart-timeline-variant', '近 14 天') +
+    '<div class="cx-chart">' +
+    chart +
+    '<input type="range" data-cx="date" aria-label="选择日期" min="0" max="' +
+    (days.length - 1) +
+    '" value="' +
+    days.indexOf(current) +
+    '" aria-valuetext="' +
+    esc(dayText(current)) +
+    ' · ' +
+    count(current.total) +
+    ' Token"></div><div class="cx-axis">' +
+    axis.map((d) => '<span>' + esc(dayText(d)) + '</span>').join('') +
+    '</div>' +
+    '<div class="cx-date" aria-live="polite">' +
+    headline(current) +
+    '</div></section>'
+  )
+}
+
+export function slideCodex(panel, slider) {
+  if (slider?.dataset?.cx !== 'date') return
+  const day = panel.cxData?.usage?.days?.[slider.valueAsNumber]
+  if (!day) return
+  const state = (panel.cxState ||= {})
+  state.date = day.date
+  const chart = slider.closest('.cx-trend')
+  chart
+    .querySelectorAll('.cx-chart i')
+    .forEach((col, i) => col.classList.toggle('selected', i === slider.valueAsNumber))
+  slider.setAttribute('aria-valuetext', dayText(day) + ' · ' + count(day.total) + ' Token')
+  chart.querySelector('.cx-date').innerHTML = headline(day)
+}
+
+function models(row, period) {
+  const groups = (row?.models || []).slice().sort((a, b) => b.total - a.total)
+  const render = (r) => {
+    const share = row.total > 0 ? (r.total / row.total) * 100 : 0
+    return (
+      '<div class="cx-model"><div><b>' +
+      esc(r.model || '未标注模型') +
+      '</b><span>' +
+      pct(share) +
+      '</span></div>' +
+      bar(share) +
+      '<div><small>' +
+      source(r.provider) +
+      ' · ' +
+      count(r.calls) +
+      ' 次</small><small>' +
+      compact(r.total) +
+      ' Token</small></div></div>'
+    )
+  }
+  return (
+    '<section class="panel cx-models">' +
+    heading('layers-outline', '模型分布', '<small>' + periods[period] + '</small>') +
+    (groups.length ? groups.slice(0, 4).map(render).join('') : note('本周期暂无模型用量')) +
+    (groups.length > 4
+      ? '<details data-section="models"><summary>其余 ' +
+        (groups.length - 4) +
+        ' 项' +
+        icon('chevron-down') +
+        '</summary>' +
+        groups.slice(4).map(render).join('') +
+        '</details>'
+      : '') +
+    '</section>'
+  )
+}
+
+export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/Singapore') {
+  if (data?.status !== 'online' || !valid(data.clock, now, 70))
+    return (
+      '<section class="panel cx-empty">' +
+      icon('lan-disconnect') +
+      '<h2>电脑采集离线</h2>' +
+      note('暂时无法获取当前状态，连接恢复后会自动更新。') +
+      '</section>'
+    )
+  const period = Object.hasOwn(periods, state.period) ? state.period : 'day'
+  const { usage, row } = sample(data, period, now)
+  const route = { relay: '本机转发', direct: '直连', mixed: '直连与转发并用' }[data.route] || '近期无请求'
+  return (
+    overview(data, now, zone) +
+    totals(data, period, now) +
+    '<div class="cx-columns">' +
+    sessions(data, state.active, now, zone) +
+    '<div class="cx-side">' +
+    trend(usage, state.date) +
+    models(row, period) +
+    '</div></div>' +
+    '<div class="cx-footer"><span>采集于 ' +
+    time(data.clock, zone) +
+    '</span><span>网关 · ' +
+    route +
+    ' · 转发中 ' +
+    count(data.proxy) +
+    '</span></div>'
+  )
+}
+
+// 保持同一会话的展开控件和焦点。活跃组内按首次出现的顺序显示，避免随上报时间跳位。
+function updateSessions(card, fresh) {
+  const current = new Map([...card.querySelectorAll('details')].map((el) => [el.dataset.section, el]))
+  const incoming = [...fresh.querySelectorAll('details')]
+  const ids = new Set(incoming.map((el) => el.dataset.section))
+  for (const [key, el] of current) if (!ids.has(key)) el.remove()
+  for (const note of card.querySelectorAll('.cx-note')) note.remove()
+  const filter = card.querySelector('.cx-filter')
+  const wanted = fresh.querySelector('.cx-filter')
+  if (filter.getAttribute('aria-pressed') !== wanted.getAttribute('aria-pressed'))
+    filter.replaceWith(wanted)
+  for (const row of incoming) {
+    const old = current.get(row.dataset.section)
+    if (!old) {
+      card.append(row)
+      continue
+    }
+    old.dataset.live = row.dataset.live
+    for (const sel of ['.cx-symbol', '.cx-label', '.cx-end', '.cx-session-info']) {
+      const before = old.querySelector(sel),
+        after = row.querySelector(sel)
+      if (!before.isEqualNode(after)) before.replaceWith(after)
+    }
+  }
+  const finished = card.querySelector('details[data-live="false"]')
+  if (finished)
+    for (const live of card.querySelectorAll('details[data-live="true"]')) {
+      if (finished.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING)
+        card.insertBefore(live, finished)
+    }
+  card.append(...fresh.querySelectorAll('.cx-note'))
+}
+
+function paint(panel) {
+  const root = panel.root.querySelector('.cx-root')
+  if (!root || !panel.cxData) return
+  const template = document.createElement('template')
+  template.innerHTML = report(panel.cxData, panel.cxState, Date.now() / 1000, panel.hass.config?.time_zone)
+  const next = template.content
+  if (!root.querySelector('.cx-sessions') || !next.querySelector('.cx-sessions')) {
+    root.replaceChildren(next)
+    return
+  }
+  for (const sel of ['.cx-head-grid', '.cx-footer']) {
+    const el = root.querySelector(sel),
+      fresh = next.querySelector(sel)
+    if (!el.isEqualNode(fresh)) el.replaceWith(fresh)
+  }
+  const alert = root.querySelector('.cx-alerts'),
+    warning = next.querySelector('.cx-alerts')
+  if (!warning) alert?.remove()
+  else if (!alert) root.querySelector('.cx-usage').before(warning)
+  else if (!alert.isEqualNode(warning)) alert.replaceWith(warning)
+  updateSessions(root.querySelector('.cx-sessions'), next.querySelector('.cx-sessions'))
+  for (const tab of root.querySelectorAll('.cx-tabs button')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.value === (panel.cxState?.period || 'day')))
+  }
+  for (const sel of ['.cx-kpis', '.cx-usage details', '.cx-trend', '.cx-models']) {
+    const el = root.querySelector(sel),
+      fresh = next.querySelector(sel)
+    if (!fresh) {
+      el?.remove()
+      continue
+    }
+    if (!el) {
+      root.querySelector('.cx-side').prepend(fresh)
+      continue
+    }
+    if (el.open) fresh.open = true
+    if (el.querySelector('details[open]')) fresh.querySelector('details')?.setAttribute('open', '')
+    if (el.isEqualNode(fresh)) continue
+    const focus = el.contains(panel.root.activeElement)
+    const slider = el.querySelector('input')
+    if (slider && fresh.querySelector('input')) {
+      if (slider.matches(':active')) continue
+      slider.value = fresh.querySelector('input').value
+    }
+    el.replaceWith(fresh)
+    if (focus) fresh.querySelector('input,summary')?.focus({ preventScroll: true })
+  }
+  const oldNote = root.querySelector('.cx-usage > .cx-note')
+  const newNote = next.querySelector('.cx-usage > .cx-note')
+  if (!newNote) oldNote?.remove()
+  else if (!oldNote) root.querySelector('.cx-usage details').before(newNote)
+}
+
+export function changeCodex(panel, btn) {
+  if (btn.dataset.cx === 'refresh') return refreshCodex(panel, true)
+  const state = (panel.cxState ||= {})
+  const key = btn.dataset.cx
+  if (key === 'date') return
+  if (key === 'active') state.active = !state.active
+  else if (key === 'period') state[key] = btn.dataset.value
+  paint(panel)
+}
+
+export async function refreshCodex(panel, manual = false) {
+  const root = panel.root.querySelector('.cx-root')
+  if (!root || !panel.isConnected || document.hidden || panel.config?.path !== 'codex') return
+  if (!panel.hass.user?.is_admin) {
+    panel.cxData = null
+    root.textContent = '仅管理员可查看 Codex。'
+    return
+  }
+  if (panel.cxFetching === root || root.querySelector('.cx-chart input:active')) return
+  panel.cxFetching = root
+  const btn = panel.root.querySelector('.cx-refresh')
+  btn?.setAttribute('aria-busy', 'true')
+  const connection = panel.hass.connection
+  try {
+    const response = await panel.hass.callWS({ type: 'feng_containers/codex' })
+    if (
+      !panel.isConnected ||
+      !root.isConnected ||
+      connection !== panel.hass.connection ||
+      !panel.hass.user?.is_admin
+    )
+      return
+    if (!response || response.error) throw Error()
+    panel.cxData = response
+    paint(panel)
+    if (manual && response.status === 'online') panel.notice('已读取最新快照')
+  } catch {
+    if (root.isConnected) {
+      panel.cxData = null
+      root.innerHTML = '<section class="panel cx-empty">暂时无法读取 Codex，请稍后刷新。</section>'
+    }
+  } finally {
+    if (panel.cxFetching === root) panel.cxFetching = null
+    btn?.removeAttribute('aria-busy')
+  }
+}

@@ -1,3 +1,4 @@
+import { changeCodex, refreshCodex, slideCodex } from './codex.js'
 import { hermesPanel, refreshHermes } from './hermes.js'
 import { canManage, openContainers } from './containers.js'
 import { lastRun, ruleFilters, ruleIndex, ruleState, ruleStatus } from './automations.js'
@@ -47,6 +48,7 @@ const pages = {
   environment: ['环境', 'chart-line'],
   batteries: ['电池', 'battery-medium'],
   ops: ['运维', 'server-network'],
+  codex: ['Codex', 'console'],
   automations: ['自动化', 'robot-outline'],
 }
 const action = (type, id, html, cls = '', attrs = '') =>
@@ -64,6 +66,7 @@ class FengPanel extends HTMLElement {
   constructor() {
     super()
     this.root = this.attachShadow({ mode: 'open' })
+    this.root.addEventListener('input', (event) => slideCodex(this, event.target))
     this.root.addEventListener('click', (event) => this.handleClick(event))
     this.onRoomRoute = () => {
       cancelAnimationFrame(this.roomFrame)
@@ -74,6 +77,7 @@ class FengPanel extends HTMLElement {
         this.readAppearance()
         this.sync(true)
         refreshHermes(this)
+        refreshCodex(this)
       }
     }
     this.busy = new Set()
@@ -131,7 +135,7 @@ class FengPanel extends HTMLElement {
     window.addEventListener('popstate', this.onRoomRoute)
     window.addEventListener('location-changed', this.onRoomRoute)
     if (this.config?.path === 'rooms') this.onRoomRoute()
-    this.clock = setInterval(this.refresh, 30000)
+    this.clock = setInterval(this.refresh, this.base?.path === 'codex' ? 12000 : 30000)
     if (this.config && this.hass) {
       this.refresh()
       this.restorePosition()
@@ -161,6 +165,8 @@ class FengPanel extends HTMLElement {
     this.hideMessage = setTimeout(() => (target.textContent = ''), 3600)
   }
   async handleClick(event) {
+    const codex = event.composedPath().find((x) => x.dataset?.cx && x.getRootNode() === this.root)
+    if (codex) return changeCodex(this, codex)
     const btn = event.composedPath().find((x) => x.dataset?.do && x.getRootNode() === this.root)
     if (!btn) {
       if (event.target instanceof HTMLDialogElement) event.target.close()
@@ -629,19 +635,29 @@ class FengPanel extends HTMLElement {
       el.setAttribute('aria-label', '外观 · ' + label + ' · ' + palettes[this.palette][0])
     })
     const rules = path === 'automations'
-    const nav = rules
+    const codex = path === 'codex'
+    const nav = codex
+      ? go('overview', icon('home-outline') + '我的家') + go('ops', icon('server-network') + '运维') +
+        action('rule-top', '', icon('console') + 'Codex', '', 'aria-current="page"')
+      : rules
       ? this.ruleNavigation()
       : Object.keys(pages)
-          .filter((k) => k !== 'automations')
+          .filter((k) => k !== 'automations' && k !== 'codex')
           .map((k) =>
             go(k, icon(pages[k][1]) + pages[k][0], '', path === k ? 'aria-current="page"' : ''),
           )
           .join('')
-    this.root.innerHTML = `<style>${style}</style><main class="${rules ? 'rule-page' : ''}"><div class="wrap">
+    const codexLink = path === 'ops' && this.config.codex && this.hass.user?.is_admin
+      ? go(this.config.codex, icon('console') + 'Codex', 'cx-link') : ''
+    const pageTools = codex
+      ? go('ops',icon('server-network') + '运维','cx-link') +
+        '<button class="settings cx-refresh" aria-label="刷新 Codex" data-cx="refresh">'+icon('refresh')+'</button>'
+      : rules ? this.ruleActions() : go('/config/dashboard', icon('cog-outline'), 'settings', 'aria-label="设置"')
+    this.root.innerHTML = `<style>${style}</style><main class="${rules ? 'rule-page' : codex ? 'codex-page' : ''}"><div class="wrap">
       <header><div class="brand">${go('overview', icon('home-heart'), 'logo', 'aria-label="返回首页"')}
         <h1>${path === 'overview' ? '我的家' : pages[path][0]}</h1></div>
-        <div class="tools">${path === 'ops' ? this.freshness() : ''}${action('theme', '', '', 'theme', theme + ' aria-haspopup="dialog"')}
-        ${rules ? this.ruleActions() : go('/config/dashboard', icon('cog-outline'), 'settings', 'aria-label="设置"')}</div></header>
+        <div class="tools">${path === 'ops' ? this.freshness() + codexLink : ''}${action('theme', '', '', 'theme', theme + ' aria-haspopup="dialog"')}
+        ${pageTools}</div></header>
       ${body}</div>${this.appearance()}${fridgeDialog}<nav aria-label="常用页面">${nav}</nav><div class="notice" role="status"></div></main>`
     this.root.querySelectorAll('[data-bind]').forEach((el) => {
       this.effects[+el.dataset.bind].el = el
@@ -657,6 +673,7 @@ class FengPanel extends HTMLElement {
     if (this.plot) this.plot.el = this.root.querySelector('.plot')
     this.sync(true)
     refreshHermes(this)
+    refreshCodex(this)
     this.attachCards()
     if (path === 'rooms') this.locateRoom()
     this.restorePosition()
@@ -1392,6 +1409,9 @@ class FengPanel extends HTMLElement {
         .join('') +
       '</div>'
     )
+  }
+  codex() {
+    return '<div class="cx-root"><div role="status" class="panel cx-empty">正在读取 Codex…</div></div>'
   }
   ruleActions() {
     if (!this.hass.user?.is_admin) return ''

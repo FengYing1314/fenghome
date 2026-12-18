@@ -201,6 +201,10 @@ def hermes(req, policy):
 
 
 def request(req, policy):
+    if req == {'type': 'codex'}:
+        # 服务以 -I 启动，固定读取同目录模块，不从请求取路径。
+        import runpy
+        return runpy.run_path(str(Path(__file__).with_name('codex.py')))['read']()
     if isinstance(req, dict) and set(req) == {'type', 'request'} and req['type'] == 'hermes':
         return hermes(req['request'], policy)
     if req == {'type': 'list'}:

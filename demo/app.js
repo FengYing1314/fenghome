@@ -1,3 +1,4 @@
+import { demoCodex } from './codex.js'
 import { demoHermes } from './hermes.js'
 import * as mdi from '../node_modules/@mdi/js/mdi.js'
 import '../feng.js'
@@ -27,6 +28,7 @@ const pages = {
   environment: '环境',
   batteries: '电池',
   ops: '运维',
+  codex: 'Codex',
   automations: '自动化',
 }
 for (const [path, name] of Object.entries(pages)) {
@@ -46,7 +48,7 @@ const show = () => {
     if (a.textContent === pages[view.path]) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   }
-  panel.hass = { ...panel.hass, user: { is_admin: ['automations', 'ops'].includes(view.path) } }
+  panel.hass = { ...panel.hass, user: { is_admin: ['automations', 'ops', 'codex'].includes(view.path) } }
   panel.setConfig({ ...view, preview: true })
   window.scrollTo(0, 0)
 }
@@ -149,6 +151,7 @@ panel.hass = {
     panel.hass = { ...panel.hass, states: { ...panel.hass.states, [id]: { ...s, state, attributes } } }
   },
   async callWS({ entity_ids, type, name, revision, operation, request }) {
+    if (type === 'feng_containers/codex') return demoCodex()
     if (type === 'feng_containers/hermes') return demoHermes(request)
     if (type === 'feng_containers/list') return { items: structuredClone(services) }
     if (type === 'feng_containers/control') {

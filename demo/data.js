@@ -213,6 +213,7 @@ const displayControls = {
   wake_button: add('button.desk_wake', 'unknown'),
 }
 export const views = {
+  codex: {},
   automations: {
     groups: [
       { title: '灯光联动', prefix: '照明 ·' },
@@ -298,6 +299,7 @@ export const views = {
   batteries: { batteries },
   ops: {
     hermes: true,
+    codex: 'codex',
     operations: { prefix: 'sensor.demo_' },
     display: displayControls,
     minecraft: { prefix: 'sensor.demo_mc_', address: 'play.example.org' },

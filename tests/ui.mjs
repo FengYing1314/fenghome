@@ -40,6 +40,7 @@ try {
     )
   const shot = async (file) => {
     if (
+      (process.argv.includes('--codex-shots') && file.includes('codex')) ||
       screenshots ||
       (flowsOnly && /^(01|02|03|07|08|11|12)-/.test(file)) ||
       (screensOnly && file.includes('display')) ||
@@ -105,6 +106,36 @@ try {
   }
   for (const width of [390, 1450]) {
     await page.setViewportSize({ width, height: 844 })
+    await show('ops', width === 390 ? 'light' : 'dark')
+    await first('header .cx-link').click()
+    await first('.cx-usage').waitFor()
+    await shot(width === 390 ? '18-codex' : '19-codex')
+    await first('.cx-tabs [data-value=week]').click()
+    assert.match(await first('.cx-kpis').textContent(), /本周 API 扣费/)
+    await first('.cx-session summary').click()
+    await first('.cx-usage summary').click()
+    await first('.cx-detail-grid').waitFor()
+    await first('.cx-context').waitFor()
+    await first('.cx-filter').click()
+    assert.equal(await page.locator('.cx-session').count(),3)
+    await first('.cx-chart input').press('Home')
+    assert.match(await first('.cx-date').textContent(),/11\/01/)
+    await page.evaluate(()=>{
+      const host=document.querySelector('feng-panel')
+      const saved=host.shadowRoot.querySelector('.cx-session[open] summary')
+      saved.dataset.keepFocus='yes'
+    })
+    await first('.cx-refresh').click()
+    assert.equal(await page.locator('.cx-session[open] summary[data-keep-focus=yes]').count(),1)
+    await first('.cx-session[open]').waitFor()
+    assert.equal(await first('.cx-tabs [aria-pressed=true]').textContent(),'本周')
+    assert.match(await first('.cx-date').textContent(),/11\/01/)
+    await first('.cx-filter').click()
+    assert.equal(await page.locator('.cx-session').count(),6)
+    await first('.cx-tabs [data-value=day]').click()
+    await first('.cx-chart input').press('End')
+    await first(width === 390 ? 'nav [data-key=ops]' : 'header .cx-link').click()
+    await first('.game-panel').waitFor()
     await show('rooms', width === 390 ? 'light' : 'dark')
     const mode = first('[data-field=mode]')
     await mode.click()

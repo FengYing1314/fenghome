@@ -38,3 +38,13 @@
 3. 可选接入 New API 扣费。将 `billing.py` 装到同一程序目录，将 `feng-billing.service` 和 `feng-billing.timer` 装到 systemd 系统单元目录。在 root 管理的 `/etc/feng-billing.conf` 设置 `NEW_API_HOST=api.example.org`，要求与本机 Hermes 的 HTTPS 模型接口完全匹配。采集器从 `/opt/hermes/data/.env` 读取 OPENAI_BASE_URL 和 OPENAI_API_KEY。其他目录结构请同步修改采集器。执行 `systemctl daemon-reload` 和 `systemctl enable --now feng-billing.timer`。不启用时省略 billing 字段和这一步。
 4. 配额按服务端公布的美元换算单位折算。周期切换时从密钥明细确定基线，之后用累计扣费减基线。未覆盖周期起点、采集超过三分钟、币种不支持时留空。统计文件位于 `/var/lib/feng-billing/usage.json`。不会向浏览器返回凭据、原始请求明细或对话。
 5. 在仓库根运行 `python3 -B -m unittest discover -s server`。实机测试只用将来执行、仅本地留存的临时任务，核对暂停、修改、恢复、删除和旧版本拒绝。真正的立即运行可能消耗模型额度、控制设备或发送消息。
+
+## Codex 只读接口
+
+安装同目录的 `codex.py` 和新版 `bridge.py`，更新 `feng_containers` 组件后重启 Home Assistant。管理员命令 `feng_containers/codex` 只接受空参数，通过现有私有套接字读取 `/run/feng-codex/summary.json`。不提供对话正文、凭据、修改会话或任意文件访问。没有采集端时返回离线。
+
+桌面采集和传输另行部署。宿主机将授权来源的快照以 0600 权限原子替换，使用内存盘，字段见 [codex.py](codex.py) 与[模拟数据](../demo/codex.js)。
+
+- `clock` 和 `received` 分别为采集和接收时的 Unix 秒。任一超过 60 秒，接口返回离线。桌面、用量、额度和消费的采集频率可独立设置。
+- `activity` 包含汇总数字与最多十二条脱敏会话。使用稳定的短标识关联刷新前后的行，不传原始会话标识。停流信息放在 `alerts`，转发请求数用 `proxy`。
+- `quota.windows` 只包含窗口秒数、已用百分比和重置时刻。`usage.periods` 和 `spend.amounts` 使用 day、week、month、all。各周期的美元费用只有覆盖完整时才应提供。来源记录有缺口时用 null 表示。
