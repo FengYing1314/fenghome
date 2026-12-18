@@ -105,6 +105,8 @@ try {
     }
   }
   for (const width of [390, 1450]) {
+    await page.reload()
+    await first('feng-panel').waitFor()
     await page.setViewportSize({ width, height: 844 })
     await show('ops', width === 390 ? 'light' : 'dark')
     await first('header .cx-link').click()
@@ -113,8 +115,11 @@ try {
     await shot(width === 390 ? '18-codex' : '19-codex')
     await first('.cx-tabs [data-value=week]').click()
     assert.match(await first('.cx-kpis').textContent(), /枫莹 API 本周扣费/)
-    assert.match(await first('.cx-alerts').textContent(), /Cloudflare.*等待首个响应.*在手机通知中选择「停止并继续」/)
-    assert.equal(await page.locator('.cx-alerts button').count(), 0)
+    assert.match(await first('.cx-alerts').textContent(), /Cloudflare.*等待首个响应.*仅停止本轮，在原会话继续/)
+    const resume = first('.cx-alerts button')
+    assert.equal(await resume.textContent(), '停止并继续')
+    const bounds = await resume.boundingBox()
+    assert.ok(bounds.height >= (width === 390 ? 48 : 44) && bounds.width >= 120)
     await first('.cx-session summary').click()
     await first('.cx-usage summary').click()
     await first('.cx-detail-grid').waitFor()
@@ -125,12 +130,18 @@ try {
     assert.match(await first('.cx-session summary').textContent(), /Cloudflare.*疑似卡住/)
     await first('.cx-chart input').press('Home')
     assert.match(await first('.cx-date').textContent(),/11\/01/)
+    await resume.click()
+    await first('.cx-alerts button:disabled:has-text("已提交")').waitFor()
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    assert.equal(await first('.cx-filter').getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('.cx-session[open]').count(), 1)
     await page.evaluate(()=>{
       const host=document.querySelector('feng-panel')
       const saved=host.shadowRoot.querySelector('.cx-session[open] summary')
       saved.dataset.keepFocus='yes'
     })
     await first('.cx-refresh').click()
+    assert.equal(await resume.textContent(), '已提交')
     assert.equal(await page.locator('.cx-session[open] summary[data-keep-focus=yes]').count(),1)
     await first('.cx-session[open]').waitFor()
     assert.equal(await first('.cx-tabs [aria-pressed=true]').textContent(),'本周')

@@ -84,7 +84,13 @@ export function demoCodex() {
   return {
     clock: now,
     status: 'online',
-    alerts: [{ label: 'Cloudflare · ' + rows[3].label, last: rows[3].last, stage: 'headers', managed: true }],
+    alerts: [{
+      id: '0123456789abcdef01234567',
+      label: 'Cloudflare · ' + rows[3].label,
+      last: rows[3].last,
+      stage: 'headers',
+      managed: true,
+    }],
     activity: { running: 2, waiting: 1, workers: 1, desktop: true, asof: now, rows },
     quota: {
       asof: now - 120,

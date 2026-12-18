@@ -1,6 +1,7 @@
 """读取桌面监控的内存盘快照。只允许面板契约中的标量和列表。"""
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -40,7 +41,11 @@ def summary(raw, now):
     if any(not v or not -30 <= now - v <= 60 for v in (result['received'],result['clock'])):
         return {'status':'offline', 'clock': result['clock']}
     result['status'] = 'online'
-    result['alerts'] = rows(raw, 'alerts', 16, 'last', 'label stage', 'managed')
+    result['alerts'] = rows(raw, 'alerts', 16, 'last', 'label stage id', 'managed')
+    for alert in result['alerts']:
+        if alert['managed'] is not True or not re.fullmatch(r'[a-f0-9]{24}', alert['id']):
+            alert.pop('id')
+            alert['managed'] = False
     a = raw.get('activity')
     if isinstance(a,dict) and -30 <= now - (number(a.get('asof')) or 0) <= 60:
         result['activity'] = fields(a, 'asof running workers waiting', '', 'desktop')

@@ -46,7 +46,7 @@
 桌面采集和传输另行部署。宿主机将授权来源的快照以 0600 权限原子替换，使用内存盘，字段见 [codex.py](codex.py) 与[模拟数据](../demo/codex.js)。
 
 - `clock` 和 `received` 分别为采集和接收时的 Unix 秒。任一超过 60 秒，接口返回离线。桌面、用量、额度和消费的采集频率可独立设置。
-- `activity` 包含汇总数字与最多十二条脱敏会话。使用稳定的短标识关联刷新前后的行，不传原始会话标识。停流信息放在 `alerts`，转发请求数用 `proxy`。
+- `activity` 包含汇总数字与最多十二条脱敏会话。使用稳定的短标识关联刷新前后的行，不传原始会话标识。停流信息放在 `alerts`。只有 `managed` 为真且告警编号是 24 位小写十六进制的条目才能显示操作按钮。页面通过 HA 管理员事件 `feng_codex_continue` 仅提交该条告警的 `id`。另行部署的通知服务须验证发出事件的用户、告警有效性和权限，再由桌面复核轮次。
 - `quota.windows` 只包含窗口秒数、已用百分比和重置时刻。`usage.periods` 和 `spend.amounts` 使用 day、week、month、all。各周期的美元费用只有覆盖完整时才应提供。来源记录有缺口时用 null 表示。
 
 - 周期与各模型的 `timed_output`、`timed_ms` 和 `timed_calls` 分别为有效正文 Token 合计、毫秒合计和回复条数。`cached` 是 `input` 中的命中量。按总量计算两个比率，避免对单次百分比求均值。会话明细使用 `last_output`、`last_ms`、`sample_at` 和最近一次输入的 `last_input`、`last_cached`。没有这些字段的旧采集器仍能显示其他指标。

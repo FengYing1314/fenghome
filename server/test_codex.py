@@ -9,6 +9,16 @@ import codex
 
 
 class CodexSummaryTests(unittest.TestCase):
+    def test_only_actionable_alerts_have_ids(self):
+        ident = '0123456789abcdef' + '0'*8
+        raw = dict(clock=99, received=100, alerts=[
+            dict(id=ident, managed=True), dict(id=ident, managed=False),
+            dict(id='invalid', managed=True), dict(id=ident, managed='yes')])
+        valid, *invalid = codex.summary(raw, 101)['alerts']
+        self.assertEqual(valid['id'], ident)
+        self.assertTrue(all('id' not in a and not a['managed'] for a in invalid))
+        self.assertNotIn('alerts', codex.summary(raw, 200))
+
     def test_only_allowed_fields(self):
         raw = {'clock': 199, 'received': 200, 'other': 'private',
                'activity': {'asof': 196, 'rows': [{'label':'工程', 'title':'private', 'last':199}]},

@@ -150,8 +150,15 @@ panel.hass = {
     if (data.fan_mode) attributes.fan_mode = data.fan_mode
     panel.hass = { ...panel.hass, states: { ...panel.hass.states, [id]: { ...s, state, attributes } } }
   },
-  async callWS({ entity_ids, type, name, revision, operation, request }) {
+  async callWS({ entity_ids, type, name, revision, operation, request, event_type, event_data }) {
     if (type === 'feng_containers/codex') return demoCodex()
+    if (type === 'fire_event') {
+      if (event_type !== 'feng_codex_continue' || event_data?.id !== demoCodex().alerts[0].id)
+        throw Error('未知的模拟操作')
+      // 演示仅模拟提交回执，不连接 HA。
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return
+    }
     if (type === 'feng_containers/hermes') return demoHermes(request)
     if (type === 'feng_containers/list') return { items: structuredClone(services) }
     if (type === 'feng_containers/control') {

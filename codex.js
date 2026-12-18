@@ -1,4 +1,4 @@
-// Codex 单独使用管理员仪表盘，整个页面只读取同一份快照。
+// Codex 使用管理员仪表盘。仅明确点击某条告警时提交该轮的操作。
 const periods = { day: '今日', week: '本周', month: '本月', all: '累计' }
 const states = {
   running: '运行中',
@@ -103,7 +103,29 @@ export function quotaState(data, now) {
     }))
 }
 
-function overview(data, now, zone) {
+const canContinue = (data, alert, now) =>
+  data?.status === 'online' &&
+  valid(data.clock, now, 60) &&
+  alert?.managed === true &&
+  typeof alert.id === 'string' &&
+  /^[a-f0-9]{24}$/.test(alert.id)
+
+function alertAction(data, alert, now, requests) {
+  if (!canContinue(data, alert, now)) return '<small>此会话需在桌面处理</small>'
+  const status = requests?.get(alert.id)
+  const text = status === 'sent' ? '已提交' : status === 'pending' ? '提交中…' : '停止并继续'
+  return (
+    '<small>' +
+    (status === 'sent' ? '请留意通知和会话状态' : '仅停止本轮，在原会话继续') +
+    '</small><button class="done cx-continue" type="button" data-cx="continue" data-id="' +
+    alert.id +
+    '" aria-label="' + text + ' · ' + esc(alert.label) + '"' +
+    (status ? ' disabled' : '') +
+    '>' + text + '</button>'
+  )
+}
+
+function overview(data, now, zone, requests) {
   const a = data.activity
   const stale = !valid(a?.asof, now, 60)
   const status = stale
@@ -115,14 +137,14 @@ function overview(data, now, zone) {
   const wait = alerts
     .map(
       (s) =>
-        '<div class="cx-alert"><b>' +
+        '<div class="cx-alert"><p><b>' +
         esc(s.label) +
         '</b><span>' +
         (s.stage === 'headers' ? '等待首个响应' : '响应流停滞') +
         (num(s.last) ? ' · ' + Math.floor((now - s.last) / 60) + ' 分钟' : '') +
-        '</span><small>' +
-        (s.managed === true ? '在手机通知中选择「停止并继续」' : '请在桌面处理') +
-        '</small></div>',
+        '</span></p>' +
+        alertAction(data, s, now, requests) +
+        '</div>',
     )
     .join('')
   const windows = quotaState(data.quota, now)
@@ -436,7 +458,7 @@ export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/S
   const period = Object.hasOwn(periods, state.period) ? state.period : 'day'
   const { usage, row } = sample(data, period, now)
   return (
-    overview(data, now, zone) +
+    overview(data, now, zone, state.requests) +
     totals(data, period, now) +
     '<div class="cx-columns">' +
     sessions(data, state.active, now, zone) +
@@ -537,8 +559,38 @@ function paint(panel) {
   else if (!oldNote) root.querySelector('.cx-usage details').before(newNote)
 }
 
+async function continueTurn(panel, id) {
+  if (!panel.hass.user?.is_admin || panel.config?.path !== 'codex') return
+  const data = panel.cxData
+  const alert = data?.alerts?.find((item) => item.id === id)
+  if (!canContinue(data, alert, Date.now() / 1000)) {
+    panel.notice('告警状态已变化，请刷新后查看')
+    paint(panel)
+    return
+  }
+  const state = (panel.cxState ||= {})
+  const requests = (state.requests ||= new Map())
+  if (requests.has(id)) return
+  requests.set(id, 'pending')
+  paint(panel)
+  try {
+    await panel.hass.callWS({
+      type: 'fire_event',
+      event_type: 'feng_codex_continue',
+      event_data: { id },
+    })
+    requests.set(id, 'sent')
+    panel.notice('已提交')
+  } catch {
+    requests.delete(id)
+    panel.notice('未确认提交，请刷新核对会话状态')
+  }
+  paint(panel)
+}
+
 export function changeCodex(panel, btn) {
   if (btn.dataset.cx === 'refresh') return refreshCodex(panel, true)
+  if (btn.dataset.cx === 'continue') return continueTurn(panel, btn.dataset.id)
   const state = (panel.cxState ||= {})
   const key = btn.dataset.cx
   if (key === 'date') return
@@ -570,6 +622,10 @@ export async function refreshCodex(panel, manual = false) {
     )
       return
     if (!response || response.error) throw Error()
+    const requests = panel.cxState?.requests
+    if (requests && response.status === 'online')
+      for (const [id, status] of requests)
+        if (status === 'sent' && !response.alerts?.some((row) => row.id === id)) requests.delete(id)
     panel.cxData = response
     paint(panel)
     if (manual && response.status === 'online') panel.notice('已读取最新快照')
