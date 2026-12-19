@@ -8,6 +8,7 @@ export function demoCodex() {
       input: 12200000 * scale,
       output: 640000 * scale,
       cached: 8540000 * scale,
+      cache_input: 12200000 * scale,
       reasoning: 255000 * scale,
       calls: 176 * scale,
       threads: 8 * scale,
@@ -50,6 +51,21 @@ export function demoCodex() {
         },
       ],
     }
+    for (const model of periods[id].models) model.cache_input = model.input
+    periods[id].channels = periods[id].models.map((model, i) => ({
+      ...model,
+      ttft_calls: model.timed_calls,
+      ttft_ms: ([1240, 850, 2670][i] + (scale - 1) * 10) * model.timed_calls,
+      requests: model.calls,
+      timeouts: i * scale,
+      retries: (i + 1) * scale,
+      elapsed_calls: model.calls - (i + 1) * scale,
+      elapsed_ms: (model.calls - (i + 1) * scale) * [6210, 3690, 9340][i],
+      last10_calls: Math.min(10, model.timed_calls),
+      last10_output: i === 2 && scale === 1 ? 930 : [1510, 2352, 2050][i],
+      last10_ms: i === 2 && scale === 1 ? 25000 : [30000, 35000, 50000][i],
+      observed_since: now - 7200 * scale,
+    }))
   }
   const days = [4, 6, 8, 5, 9, 6, 4, 8, 10, 14, 7, 10, 5, 12.84].map((n, i) => ({
     date: new Date(Date.UTC(2026, 10, i + 1)).toISOString().slice(0, 10),
@@ -73,11 +89,13 @@ export function demoCodex() {
     provider: model.includes('mini') ? 'gateway' : model.includes('Codex') ? 'cloudflare' : 'openai',
     started: now - 3600 * (i + 1),
     last: now - [4, 12, 398, 180, 1500, 8200][i],
+    paired: true,
+    last_ttft_ms: 1240 + i * 125,
     last_output: 115 + i,
     last_ms: 2500,
     last_input: 10000,
     last_cached: 9150,
-    sample_at: now - 480 - i * 600,
+    sample_at: now - 480 - i * 600 - (i === 5 ? 5000 : 0),
     context: 94722 + i * 4000,
     window: 260000,
   }))

@@ -60,8 +60,12 @@ try {
         const panel = document.querySelector('feng-panel')
         const root = panel.shadowRoot
         if (panel.config.path !== path || !root.querySelector('h1')) return ['页面未加载']
+        if (path === 'codex') {
+          root.querySelector('.cx-channel').open = true
+          root.querySelector('.cx-session').open = true
+        }
         const list = root.querySelectorAll(
-          'button,.panel,.ctrl,nav,main,.ac-top,.wrap,.room-stats,.display-panel',
+          'button,.panel,.ctrl,nav,main,.ac-top,.wrap,.room-stats,.display-panel,.cx-channel,.cx-session-rates',
         )
         const bad = [...list]
           .filter(
@@ -148,7 +152,33 @@ try {
     assert.equal(await auto.isEnabled(), true)
     assert.equal(await auto.getAttribute('aria-checked'), 'true')
     assert.doesNotMatch(await auto.textContent(), /仅主会话|暂不可用/)
+    const channel = first('.cx-channel[data-section="channel-openai"]')
+    const summary = channel.locator('summary')
+    assert.equal(await page.locator('.cx-channel').count(), 3)
+    assert.match(await summary.textContent(), /OpenAI首 Token 延迟1.24 s正文速度48.0 tok\/s缓存命中率75%超时率0%/)
+    assert.ok((await summary.boundingBox()).height >= 48)
+    await first(width === 390 ? '.cx-channels' : '.cx-usage').evaluate(node => node.scrollIntoView({ block: 'start' }))
+    await shot(width === 390 ? '20-codex-channels' : '21-codex-channels')
+    await summary.click()
+    await channel.locator('.cx-channel-body').waitFor()
+    assert.match(await channel.textContent(), /近 10 条正文速度50.3 tok\/s/)
     await first('.cx-tabs [data-value=week]').click()
+    assert.match(await first('.cx-channels .cx-heading').textContent(), /渠道表现本周/)
+    assert.match(await summary.textContent(), /首 Token 延迟1.28 s/)
+    assert.equal(await channel.locator('.cx-channel-body').isVisible(), true)
+    await summary.focus()
+    await page.evaluate(async () => {
+      const panel = document.querySelector('feng-panel')
+      const { changeCodex } = await import('/codex.js')
+      const rows = panel.cxData.usage.periods.week.channels
+      rows[0].timeouts = 23
+      rows.reverse()
+      changeCodex(panel, panel.shadowRoot.querySelector('.cx-tabs [aria-pressed=true]'))
+    })
+    assert.match(await summary.textContent(), /超时率5%/)
+    assert.equal(await channel.locator('summary:focus').count(), 1)
+    await summary.press('Enter')
+    assert.equal(await channel.locator('.cx-channel-body').isVisible(), false)
     assert.match(await first('.cx-kpis').textContent(), /枫莹 API 本周扣费/)
     assert.match(await first('.cx-alerts').textContent(), /Cloudflare.*等待首个响应.*仅停止本轮，在原会话继续/)
     const resume = first('.cx-alerts button')
@@ -159,7 +189,7 @@ try {
     await first('.cx-usage summary').click()
     await first('.cx-detail-grid').waitFor()
     await first('.cx-context').waitFor()
-    assert.match(await first('.cx-session-rates').textContent(),/最近输入命中率91.5%/)
+    assert.match(await first('.cx-session-rates').textContent(),/首 Token 延迟.*正文速度.*缓存命中率91.5%/)
     await first('.cx-filter').click()
     assert.equal(await page.locator('.cx-session').count(),4)
     assert.match(await first('.cx-session summary').textContent(), /Cloudflare.*疑似卡住/)

@@ -51,7 +51,7 @@ const age = (s) =>
         : s < 86400
           ? Math.floor(s / 3600) + ' 小时前'
           : Math.floor(s / 86400) + ' 天前'
-const sources = { openai: 'OpenAI', gateway: '枫莹 API', cloudflare: 'Cloudflare' }
+const sources = { openai: 'OpenAI', gateway: '枫莹 API', cloudflare: 'Cloudflare', unknown: '未识别渠道' }
 const source = (key) => (Object.hasOwn(sources, key) ? sources[key] : esc(key || '其他'))
 const compact = (v) =>
   !num(v)
@@ -237,9 +237,27 @@ export function sample(data, period, now) {
   return { bill, usage, row: usage?.periods?.[period] || null }
 }
 
-// 两个比例都先合计分子分母，避免短消息和超长请求获得相同权重。
-export function cacheHit(input, cached) {
-  return num(input) && input > 0 && num(cached) && cached <= input ? pct((cached * 100) / input) : '—'
+// 先累计分子分母。极低但非零的比例不显示成 0%。
+function proportion(part, total) {
+  if (!num(total) || total === 0 || !num(part) || part > total) return '—'
+  const rate = (part * 100) / total
+  if (rate > 0 && rate < 0.1) return '&lt;0.1%'
+  if (rate > 99.9 && rate < 100) return '&gt;99.9%'
+  return pct(rate)
+}
+export const cacheHit = (input, cached) => proportion(cached, input)
+
+function duration(ms, samples) {
+  if (!num(ms) || !num(samples) || samples === 0) return '—'
+  const mean = ms / samples
+  if (mean < 1000) return (mean > 0 && mean < 1 ? '&lt;1' : Math.round(mean)) + ' <small>ms</small>'
+  return +(mean / 1000).toFixed(2) + ' <small>s</small>'
+}
+
+function uncached(r) {
+  return num(r?.cache_input) && r.cache_input > 0 && num(r.cached) && r.cached <= r.cache_input
+    ? count(r.cache_input - r.cached)
+    : '—'
 }
 export function outputSpeed(tokens, duration) {
   if (!num(tokens) || tokens === 0 || !num(duration) || duration < 500) return '—'
@@ -264,7 +282,9 @@ function totals(data, period, now) {
     metric('测速样本', num(row?.timed_calls) ? count(row.timed_calls) + ' 条' : '—') +
     metric('总 Token', count(row?.total)) +
     metric('输入', count(row?.input)) +
-    metric('其中缓存', count(row?.cached)) +
+    metric('已报告缓存的输入', count(row?.cache_input)) +
+    metric('其中缓存', row?.cache_input > 0 ? count(row?.cached) : '—') +
+    metric('未缓存输入', uncached(row)) +
     metric('输出', count(row?.output)) +
     metric('其中推理', count(row?.reasoning)) +
     metric('枫莹密钥余额', bill?.limited === false ? '不限额' : money(bill?.balance))
@@ -272,17 +292,18 @@ function totals(data, period, now) {
     usage
       ? '本机记录始于 ' + esc(usage.since) + '，按本地日期统计。缓存包含在输入中，推理包含在输出中。'
       : '本机用量还未更新。',
-    '正文速度按有效回复的正文 Token 总数除以输出总秒数计算，仅计有完整计数、持续至少 0.5 秒的回复。缓存命中率按缓存输入占全部输入的比例计算。',
-    '采样次数按有新增 Token 的记录统计。用量汇总所有渠道。扣费仅统计枫莹 API 密钥，可能含其他程序的请求。',
+    '正文速度用正文 Token 总数除以输出总秒数，只计有完整计数且持续至少 0.5 秒的回复。缓存命中率只统计上报了缓存量的输入。',
+    '首 Token 延迟从发出请求算到首段可见正文开始，含思考时间。可观测的请求连续 120 秒无进展或明确超时，计入超时率。每次重试单独采样。',
+    '采样次数统计新增 Token 的记录。渠道按 Codex 的提供商入口划分。扣费仅统计枫莹 API 密钥，可能含其他程序的请求。',
     fallback ? '本周期扣费记录不全，当前展示密钥累计。' : '',
-  ].join('')
+  ].filter(Boolean).map(note).join('')
   return (
     '<section class="panel cx-usage">' +
     heading('chart-box-outline', '使用情况', periodControl(period)) +
     '<div class="cx-kpis">' +
     metric('总 Token', compact(row?.total), 'primary') +
     metric('正文输出速度', outputSpeed(row?.timed_output, row?.timed_ms), 'cx-speed') +
-    metric('缓存命中率', cacheHit(row?.input, row?.cached)) +
+    metric('缓存命中率', cacheHit(row?.cache_input, row?.cached)) +
     metric(title, money(fee), 'cost') +
     '</div>' +
     (!row ? note('用量未就绪，正在等待桌面采集。') : '') +
@@ -292,8 +313,74 @@ function totals(data, period, now) {
     '<div class="cx-detail-grid">' +
     detail +
     '</div>' +
-    note(explain) +
+    explain +
     '</details></section>'
+  )
+}
+
+const channelLabels = ['首 Token 延迟', '正文速度', '缓存命中率', '超时率']
+
+function channelRow(r, zone) {
+  const stats = [
+    duration(r.ttft_ms, r.ttft_calls),
+    outputSpeed(r.timed_output, r.timed_ms),
+    cacheHit(r.cache_input, r.cached),
+    proportion(r.timeouts, r.requests),
+  ]
+  const cells = stats.map((value, i) =>
+    '<span class="cx-indicator"><small>' + channelLabels[i] + '</small><strong>' + value + '</strong></span>'
+  ).join('')
+  const recent = num(r.last10_calls) && r.last10_calls > 0
+  const observed = num(r.observed_since) && r.observed_since > 0
+    ? '观测自 ' + time(r.observed_since, zone, true)
+    : '暂无请求观测'
+  return (
+    '<details class="cx-channel" data-section="channel-' + esc(r.provider) + '">' +
+    '<summary><b>' + source(r.provider) + '</b>' + cells + icon('chevron-down') + '</summary>' +
+    '<div class="cx-channel-body"><div class="cx-detail-grid">' +
+    metric('首 Token 样本', count(r.ttft_calls)) +
+    metric('正文测速样本', count(r.timed_calls)) +
+    metric(
+      recent ? '近 ' + count(r.last10_calls) + ' 条正文速度' : '近期正文速度',
+      recent ? outputSpeed(r.last10_output, r.last10_ms) : '—',
+      'cx-speed',
+    ) +
+    metric('成功请求平均耗时', duration(r.elapsed_ms, r.elapsed_calls)) +
+    metric('总输入', count(r.input)) +
+    metric('已报告缓存的输入', count(r.cache_input)) +
+    metric('其中缓存', r.cache_input > 0 ? count(r.cached) : '—') +
+    metric('未缓存输入', uncached(r)) +
+    metric('观测请求', count(r.requests)) +
+    metric('超时请求', r.requests > 0 ? count(r.timeouts) : '—') +
+    metric('触发重试', r.requests > 0 ? count(r.retries) : '—') +
+    metric('重试率', proportion(r.retries, r.requests)) +
+    '</div><small>' + observed + '</small></div></details>'
+  )
+}
+
+function channels(row, period, zone) {
+  const items = row?.channels || []
+  return (
+    '<section class="panel cx-channels">' +
+    heading('chart-line', '渠道表现', '<small>' + periods[period] + '</small>') +
+    (items.length
+      ? '<div class="cx-channel-head" aria-hidden="true"><span>渠道</span>' +
+        channelLabels.map((label) => '<span>' + label + '</span>').join('') + '</div>' +
+        items.map((r) => channelRow(r, zone)).join('')
+      : note('本周期暂无渠道数据')) +
+    '</section>'
+  )
+}
+
+function recentReply(r, zone) {
+  if (r.paired !== true || !num(r.sample_at) || !r.sample_at) return note('暂无可测速的回复')
+  return (
+    '<div class="cx-reply"><span>最近一次可测速回复</span><small>' + time(r.sample_at, zone, true) +
+    '</small></div><div class="cx-session-rates">' +
+    metric('首 Token 延迟', duration(r.last_ttft_ms, 1)) +
+    metric('正文速度', outputSpeed(r.last_output, r.last_ms), 'cx-speed') +
+    metric('缓存命中率', cacheHit(r.last_input, r.last_cached)) +
+    '</div>'
   )
 }
 
@@ -363,11 +450,7 @@ function sessions(data, onlyActive, now, zone) {
         ' · 最近活动 ' +
         time(r.last, zone, true) +
         '</small>' +
-        '<div class="cx-session-rates">' +
-        metric('最近正文速度', outputSpeed(r.last_output, r.last_ms), 'cx-speed') +
-        metric('最近输入命中率', cacheHit(r.last_input, r.last_cached)) +
-        '</div>' +
-        (num(r.sample_at) ? '<small>测速时间 ' + time(r.sample_at, zone, true) + '</small>' : '') +
+        recentReply(r, zone) +
         ctx +
         '</div></details>'
       )
@@ -468,7 +551,7 @@ function models(row, period) {
       ' Token</small></div><div class="cx-model-rates"><span>正文 ' +
       outputSpeed(r.timed_output, r.timed_ms) +
       '</span><span>缓存命中 ' +
-      cacheHit(r.input, r.cached) +
+      cacheHit(r.cache_input, r.cached) +
       '</span></div></div>'
     )
   }
@@ -504,6 +587,7 @@ export function report(data, state = {}, now = Date.now() / 1000, zone = 'Asia/S
   return (
     overview(data, now, zone, state.requests) +
     totals(data, period, now) +
+    channels(row, period, zone) +
     '<div class="cx-columns">' +
     sessions(data, state.active, now, zone) +
     '<div class="cx-side">' +
@@ -522,7 +606,7 @@ function updateSessions(card, fresh) {
   const incoming = [...fresh.querySelectorAll('details')]
   const ids = new Set(incoming.map((el) => el.dataset.section))
   for (const [key, el] of current) if (!ids.has(key)) el.remove()
-  for (const note of card.querySelectorAll('.cx-note')) note.remove()
+  for (const note of card.querySelectorAll(':scope > .cx-note')) note.remove()
   const filter = card.querySelector('.cx-filter')
   const wanted = fresh.querySelector('.cx-filter')
   if (filter.getAttribute('aria-pressed') !== wanted.getAttribute('aria-pressed'))
@@ -547,7 +631,32 @@ function updateSessions(card, fresh) {
     else if (card.moveBefore) card.moveBefore(row, next)
     else card.insertBefore(row, next)
   }
-  card.append(...fresh.querySelectorAll('.cx-note'))
+  card.append(...fresh.querySelectorAll(':scope > .cx-note'))
+}
+
+// 以渠道标识匹配，更新时间范围或快照时不把展开状态移到别的渠道。
+function updateChannels(card, fresh) {
+  const current = new Map([...card.querySelectorAll('details')].map((el) => [el.dataset.section, el]))
+  const incoming = [...fresh.querySelectorAll('details')]
+  if (!current.size || !incoming.length) {
+    if (!card.isEqualNode(fresh)) card.replaceWith(fresh)
+    return
+  }
+  card.querySelector('.cx-heading small').textContent = fresh.querySelector('.cx-heading small').textContent
+  for (const row of incoming) {
+    const old = current.get(row.dataset.section)
+    if (!old) {
+      card.append(row)
+      continue
+    }
+    current.delete(row.dataset.section)
+    const summary = old.querySelector('summary')
+    const next = row.querySelector('summary')
+    if (!summary.isEqualNode(next)) summary.replaceChildren(...next.childNodes)
+    if (!old.lastElementChild.isEqualNode(row.lastElementChild))
+      old.lastElementChild.replaceWith(row.lastElementChild)
+  }
+  for (const el of current.values()) el.remove()
 }
 
 function paint(panel) {
@@ -572,6 +681,7 @@ function paint(panel) {
   if (!warning) alert?.remove()
   else if (!alert) root.querySelector('.cx-usage').before(warning)
   else if (!alert.isEqualNode(warning)) alert.replaceWith(warning)
+  updateChannels(root.querySelector('.cx-channels'), next.querySelector('.cx-channels'))
   updateSessions(root.querySelector('.cx-sessions'), next.querySelector('.cx-sessions'))
   for (const tab of root.querySelectorAll('.cx-tabs button')) {
     tab.setAttribute('aria-pressed', String(tab.dataset.value === (panel.cxState?.period || 'day')))

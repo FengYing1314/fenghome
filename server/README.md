@@ -50,4 +50,16 @@
 - 「自动停止并继续」由 HA 辅助元素 `input_boolean.codex_auto_resume` 控制。桌面控制接口与手机端开关订阅均可用时，快照上报 `auto_ready`。当前版本的 `auto_workers` 固定为假。带有 `worker` 标记的子代理告警只提示在父会话处理，禁止向其签发可操作的告警编号。
 - `quota.windows` 只包含窗口秒数、已用百分比和重置时刻。`usage.periods` 和 `spend.amounts` 使用 day、week、month、all。各周期的美元费用只有覆盖完整时才应提供。来源记录有缺口时用 null 表示。
 
-- 周期与各模型的 `timed_output`、`timed_ms` 和 `timed_calls` 分别为有效正文 Token 合计、毫秒合计和回复条数。`cached` 是 `input` 中的命中量。按总量计算两个比率，避免对单次百分比求均值。会话明细使用 `last_output`、`last_ms`、`sample_at` 和最近一次输入的 `last_input`、`last_cached`。没有这些字段的旧采集器仍能显示其他指标。
+### 渠道与会话样本
+
+每个统计周期的 `channels` 最多返回 64 个渠道。每项按 `provider` 短标识区分。缺失的观测值保留为 `null`，实测的零值保留为 0。样本数为零时，相关比率和均值留空。
+
+| 指标 | 计算口径 |
+|---|---|
+| 正文输出速度 | 用 `timed_output` 除以 `timed_ms / 1000`，`timed_calls` 为有效样本数。最近最多 10 个有效样本使用 `last10_output`、`last10_ms`、`last10_calls`。 |
+| 缓存命中率 | 用 `cached` 除以 `cache_input`。分母只累计有缓存报告的输入，`input` 仍统计全部输入。周期总览和各模型同样使用这一口径。 |
+| 首 Token 延迟 | 从发起请求到首次可见正文开始，含此前的思考等待。用毫秒合计 `ttft_ms` 除以样本数 `ttft_calls`。 |
+| 请求耗时 | 用毫秒合计 `elapsed_ms` 除以完成样本数 `elapsed_calls`。 |
+| 超时率和重试率 | `timeouts` 和 `retries` 分别表示超时和发生过重试的请求数，分母均为有观测记录的 `requests`。`observed_since` 为观测起点的 Unix 秒。 |
+
+会话明细只在 `paired` 为布尔值 `true` 时返回同一次请求的正文计数和时长（`last_output`、`last_ms`）、输入和缓存（`last_input`、`last_cached`）、首 Token 延迟（`last_ttft_ms`）和采样时间（`sample_at`）。旧快照缺少配对标记时，这组数值全部留空，其他会话信息仍可用。

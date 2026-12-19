@@ -48,9 +48,10 @@ class CodexSummaryTests(unittest.TestCase):
         self.assertIsNone(day['models'][0]['input'])
 
     def test_numeric_samples(self):
-        sample = {'last_output': 12, 'last_ms': 230, 'last_input': 24, 'last_cached': 0, 'sample_at': 199}
-        timing = {'timed_output': 45, 'timed_ms': 670, 'timed_calls': 2}
-        model = {'model': 'demo', 'input': 24, 'cached': 0,
+        sample = {'paired': True, 'last_output': 12, 'last_ms': 550, 'last_input': 24,
+                  'last_cached': 0, 'last_ttft_ms': 0, 'sample_at': 199}
+        timing = {'timed_output': 45, 'timed_ms': 1060, 'timed_calls': 2, 'cache_input': 100}
+        model = {'model': 'demo', 'input': 24, 'cached': 0, 'cache_input': 24,
                  'timed_output': 12, 'timed_ms': 230, 'timed_calls': 1}
         raw = {'clock': 200, 'received': 200, 'activity': {'asof': 200, 'rows': [sample]},
                'usage': {'periods': {'week': {**timing, 'models': [model]}}}}
@@ -59,12 +60,54 @@ class CodexSummaryTests(unittest.TestCase):
         for actual, expected in ((data['activity']['rows'][0], sample), (week, timing), (week['models'][0], model)):
             self.assertEqual({k: actual[k] for k in expected}, expected)
 
+    def test_legacy_samples_never_mix_requests(self):
+        sample = dict(last_input=120, last_cached=80, last_ms=640, last_output=38,
+                      last_ttft_ms=340, sample_at=196, label='示例')
+        rows = [sample, *(dict(sample, paired=v) for v in (False, 'true', 1))]
+        raw = dict(clock=200, received=200, activity=dict(asof=200, rows=rows),
+                   usage={'periods': {'day': {'input': 120, 'cached': 80}}})
+        data = codex.summary(raw, 202)
+        for row in data['activity']['rows']:
+            self.assertEqual(row['label'], '示例')
+            self.assertIsNot(row['paired'], True)
+            for field in codex.SAMPLE.split():
+                self.assertIsNone(row[field], field)
+        self.assertEqual(data['usage']['periods']['day']['channels'], [])
+        self.assertIsNone(data['usage']['periods']['day']['cache_input'])
+
+    def test_channel_metrics_are_scoped_and_filtered(self):
+        channel = dict(provider='gateway', total=160, input=120, cached=0, cache_input=80,
+                       timed_output=29, timed_ms=900, timed_calls=1, ttft_ms=425,
+                       ttft_calls=1, requests=2, timeouts=0, retries=1, elapsed_ms=2700,
+                       elapsed_calls=2, last10_output=29, last10_ms=900, last10_calls=1,
+                       observed_since=120.8)
+        entries = [dict(channel, secret='private'), dict(provider='cloudflare', timeouts=1),
+                   dict(provider='https://private', ttft_ms=-1, requests=True, timeouts='private'),
+                   dict(provider='sk_private', retries=float('inf')), None]
+        raw = dict(clock=200, received=200, usage={'periods': {
+            'day': {'channels': entries}, 'month': {'channels': None},
+            'all': {'channels': [channel] * 65}}})
+        periods = codex.summary(raw, 200)['usage']['periods']
+        first, partial, bad, hidden = periods['day']['channels']
+        self.assertEqual(first, channel)
+        self.assertEqual(partial['provider'], 'cloudflare')
+        self.assertIsNone(partial['ttft_ms'])
+        self.assertIsNone(partial['cache_input'])
+        self.assertEqual(bad['provider'], 'unknown')
+        self.assertIsNone(bad['requests'])
+        self.assertIsNone(bad['ttft_ms'])
+        self.assertIsNone(bad['timeouts'])
+        self.assertIsNone(hidden['retries'])
+        self.assertNotIn('private', json.dumps(periods, allow_nan=False))
+        self.assertEqual(periods['month']['channels'], [])
+        self.assertEqual(len(periods['all']['channels']), 64)
+
     def test_invalid_samples_are_redacted(self):
         sample = {'last_output': False, 'last_ms': -1, 'last_input': 'private',
-                  'last_cached': {'private': 1}, 'sample_at': float('nan')}
+                  'last_cached': {'private': 1}, 'sample_at': float('nan'), 'last_ttft_ms': True}
         timing = {'timed_output': ['private'], 'timed_ms': float('inf'), 'timed_calls': True}
         model = {**timing, 'input': 10**18 + 1, 'cached': '123'}
-        raw = {'clock': 200, 'received': 200, 'activity': {'asof': 200, 'rows': [sample]},
+        raw = {'clock': 200, 'received': 200, 'activity': {'asof': 200, 'rows': [dict(sample, paired=True)]},
                'usage': {'periods': {'day': {**timing, 'models': [model]}}}}
         data = codex.summary(raw, 202)
         day = data['usage']['periods']['day']
